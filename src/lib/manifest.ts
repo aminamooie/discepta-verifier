@@ -76,11 +76,17 @@ export class ManifestSchemaError extends Error {
   }
 }
 
-/** A manifest URL this verifier refuses to fetch (exit 1): not https, or not a URL. */
+/**
+ * A manifest URL this verifier refuses to fetch: not a URL, or not https (exit 1), or one
+ * with a username or password in it (exit 2). The message never repeats the URL.
+ */
 export class ManifestUrlError extends Error {
-  constructor(message: string) {
+  readonly exitCode: 1 | 2;
+
+  constructor(message: string, exitCode: 1 | 2 = 1) {
     super(message);
     this.name = 'ManifestUrlError';
+    this.exitCode = exitCode;
   }
 }
 
@@ -296,20 +302,44 @@ function isLoopbackHost(hostname: string): boolean {
 
 /**
  * Check a manifest URL before fetching it. A fetched manifest becomes the trust anchor, so it
- * must come over https; plain http is allowed only for a server on this machine.
+ * must come over https; plain http is allowed only for a server on this machine. A key
+ * manifest is public, so a URL with a username or password in it is refused. No message
+ * repeats the URL, which could hold a credential or a token.
  */
 export function checkManifestUrl(raw: string): URL {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    throw new ManifestUrlError(`Not a valid URL: ${raw}`);
+    throw new ManifestUrlError('Not a valid URL (it is not repeated here, in case it holds a token)');
+  }
+  if (url.username !== '' || url.password !== '') {
+    throw new ManifestUrlError(
+      'Refusing a key manifest URL with a username or password in it: a key manifest is public, ' +
+        'so its URL needs no credentials',
+      2
+    );
   }
   if (url.protocol === 'https:') return url;
   if (url.protocol === 'http:' && isLoopbackHost(url.hostname)) return url;
   throw new ManifestUrlError(
     `Refusing ${url.protocol}// for a key manifest: use https:// (plain http:// is allowed only for localhost)`
   );
+}
+
+/**
+ * A manifest URL as it may be recorded or printed: its origin and path, without the query
+ * or the fragment, which can hold a token (a presigned link, say). Null when `raw` is not a
+ * URL. The fetch itself uses the URL as given.
+ */
+export function manifestUrlForDisplay(raw: string | URL): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  return url.origin === 'null' ? null : `${url.origin}${url.pathname}`;
 }
 
 /**
@@ -332,17 +362,15 @@ export async function loadManifestFromUrl(raw: string): Promise<KeyManifest> {
 /**
  * Where `keys pull` fetched this exact cached manifest from, or undefined. The record counts
  * only if it names the SHA-256 of the manifest file as it is now, so a manifest put in the
- * cache any other way is never credited to a URL.
+ * cache any other way is never credited to a URL. Its URL is cut to origin and path again
+ * here, so a record holding a query is never printed whole.
  */
 async function readPulledFrom(cacheDir: string, manifestText: string): Promise<PulledFrom | undefined> {
   try {
     const record = JSON.parse(await readFile(join(cacheDir, CACHE_SOURCE_FILE), 'utf-8')) as Record<string, unknown>;
-    if (
-      record.manifestSha256 === sha256Hex(manifestText) &&
-      typeof record.url === 'string' &&
-      typeof record.fetchedAt === 'string'
-    ) {
-      return { url: record.url, fetchedAt: record.fetchedAt };
+    const url = typeof record.url === 'string' ? manifestUrlForDisplay(record.url) : null;
+    if (record.manifestSha256 === sha256Hex(manifestText) && url !== null && typeof record.fetchedAt === 'string') {
+      return { url, fetchedAt: record.fetchedAt };
     }
   } catch {
     // No record, or one this version cannot read: the source is unknown.
@@ -423,14 +451,18 @@ export function getActiveSigningKey(manifest: KeyManifest): PublicKeyEntry | nul
 
 /**
  * Write a manifest to the per-user cache (readable and writable by this user only), with a
- * timestamped archive copy, and record the URL it came from. Only `keys pull --url` calls
- * this.
+ * timestamped archive copy, and record the URL it came from: its origin and path only, never
+ * its query or fragment. Only `keys pull --url` calls this, with a URL checkManifestUrl
+ * accepted.
  */
 export async function cacheManifest(
   manifest: KeyManifest,
   sourceUrl: string,
   env: NodeJS.ProcessEnv = process.env
 ): Promise<{ path: string; pulledFrom: PulledFrom }> {
+  const recordedUrl = manifestUrlForDisplay(sourceUrl);
+  if (recordedUrl === null) throw new ManifestUrlError('Not a valid URL (it is not repeated here, in case it holds a token)');
+
   const cacheDir = userCacheDir(env);
   await mkdir(cacheDir, { recursive: true, mode: 0o700 });
 
@@ -446,7 +478,7 @@ export async function cacheManifest(
   await writeFile(archivePath, manifestJson, { encoding: 'utf-8', mode: 0o600 });
 
   // Record where it came from, tied to this exact file by its SHA-256.
-  const pulledFrom: PulledFrom = { url: sourceUrl, fetchedAt };
+  const pulledFrom: PulledFrom = { url: recordedUrl, fetchedAt };
   const record = { ...pulledFrom, manifestSha256: sha256Hex(manifestJson) };
   await writeFile(join(cacheDir, CACHE_SOURCE_FILE), JSON.stringify(record, null, 2), {
     encoding: 'utf-8',

@@ -263,8 +263,11 @@ could ship a manifest holding its own key next to a forged certificate, and it
 never uses the network. `keys pull` takes no default URL, checks the URL
 before fetching anything, fetches only over `https://` (plain `http://` only
 for `localhost`), refuses redirects, and caches nothing unless the manifest is
-valid. Beside the cached manifest it writes `manifest-source.json`, with the
-URL, the time and the SHA-256 of the manifest it wrote. `verify` and
+valid. It fetches a URL as given but records and prints only its origin and
+path, never its query or fragment, and it refuses a URL with a username or
+password in it (exit 2). Beside the cached manifest it writes
+`manifest-source.json`, with the URL, the time and the SHA-256 of the
+manifest it wrote. `verify` and
 `keys list` print that URL and time with the cache path, but only while the
 cached manifest is still the one `keys pull` wrote; for a cached manifest put
 there another way, they say the URL is not recorded.

@@ -104,6 +104,18 @@ describe('the trust anchor', () => {
     expect(flat(README)).toContain('records the URL it fetched from');
   });
 
+  it('says a URL is recorded and printed without its query or fragment, and one with credentials is refused', () => {
+    expect(flat(DOCS)).toContain(
+      'It fetches a URL as given but records and prints only its origin and path, never its query or fragment, ' +
+        'and it refuses a URL with a username or password in it (exit 2).'
+    );
+    expect(flat(README)).toContain(
+      'A URL is fetched as given, but recorded and printed only as its origin and path, never its query or fragment'
+    );
+    expect(flat(README)).toContain('A URL with a username or password in it is refused (exit 2)');
+    expect(flat(section(README, '## Exit codes'))).toContain('a `keys` URL with a username or password in it');
+  });
+
   it('.gitignore no longer says keys pull writes .cache/ in the repository', () => {
     const gitignore = read('.gitignore');
     expect(gitignore).not.toContain('# Key manifest cache written by `keys pull`');

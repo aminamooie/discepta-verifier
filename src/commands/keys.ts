@@ -6,7 +6,8 @@
  * Subcommands:
  * - pull --url <url>: fetch a manifest (https, or http on this machine), validate it, and
  *   write it to the per-user cache that `verify` reads, recording the URL it came from.
- *   There is no default URL.
+ *   There is no default URL. A URL is fetched as given but recorded and printed only as its
+ *   origin and path, never its query or fragment, which can hold a token.
  * - list: show every key in the per-user cache, in a file (--manifest) or at a URL (--url),
  *   each with its fingerprint. Expired and revoked keys are listed and marked, never hidden:
  *   `verify` still uses an expired key for certificates issued inside its window, and a
@@ -14,7 +15,8 @@
  *
  * Exit Codes:
  * - 0: Success
- * - 1: Generic or usage error (including a refused URL)
+ * - 1: Generic or usage error (including a URL that is not https, or not a URL)
+ * - 2: A URL with a username or password in it
  * - 7: Key manifest unreadable or invalid
  * - 9: No cached manifest for list, a network error, or network access refused with --no-network
  */
@@ -28,6 +30,7 @@ import {
   cacheManifest,
   cachedManifestPath,
   checkManifestUrl,
+  manifestUrlForDisplay,
   publicKeyFingerprint,
   ManifestSchemaError,
   ManifestUrlError,
@@ -122,7 +125,8 @@ function printKeys(keys: KeyView[]): void {
 
 /**
  * Check that a manifest may be fetched from `url`: network access allowed (exit 9 with
- * --no-network) and a URL this verifier accepts (exit 1). Nothing is printed or fetched first.
+ * --no-network) and a URL this verifier accepts (exit 1, or 2 for a username or password).
+ * Nothing is printed or fetched first.
  */
 function checkFetchAllowed(url: string, globalOpts: GlobalOptions): void {
   const json = globalOpts.json ?? false;
@@ -132,12 +136,17 @@ function checkFetchAllowed(url: string, globalOpts: GlobalOptions): void {
   try {
     checkManifestUrl(url);
   } catch (error) {
-    if (error instanceof ManifestUrlError) exitWithError(error.message, null, 1, json);
+    if (error instanceof ManifestUrlError) exitWithError(error.message, null, error.exitCode, json);
     throw error;
   }
 }
 
-/** Fetch a manifest, mapping failures to exit codes 1 (refused URL), 7 (invalid) and 9 (network). */
+/** A URL checkFetchAllowed accepted, as it may be printed: origin and path only. */
+function shownUrl(url: string): string {
+  return manifestUrlForDisplay(url) ?? '(not a URL)';
+}
+
+/** Fetch a manifest, mapping failures to exit codes 1 or 2 (refused URL), 7 (invalid) and 9 (network). */
 async function fetchManifest(url: string, globalOpts: GlobalOptions): Promise<KeyManifest> {
   const json = globalOpts.json ?? false;
   checkFetchAllowed(url, globalOpts);
@@ -145,12 +154,12 @@ async function fetchManifest(url: string, globalOpts: GlobalOptions): Promise<Ke
     return await loadManifestFromUrl(url);
   } catch (error) {
     if (error instanceof ManifestUrlError) {
-      exitWithError(error.message, null, 1, json);
+      exitWithError(error.message, null, error.exitCode, json);
     }
     if (error instanceof ManifestSchemaError) {
       exitWithError('Key manifest schema validation failed', error.message, 7, json);
     }
-    exitWithError(`Failed to fetch the key manifest from ${url}`, error, 9, json);
+    exitWithError(`Failed to fetch the key manifest from ${shownUrl(url)}`, error, 9, json);
   }
 }
 
@@ -174,7 +183,8 @@ async function loadManifestToList(
     }
   }
   if (options.url) {
-    return { manifest: await fetchManifest(options.url, globalOpts), source: { kind: 'url', location: options.url } };
+    const manifest = await fetchManifest(options.url, globalOpts);
+    return { manifest, source: { kind: 'url', location: shownUrl(options.url) } };
   }
   const cachePath = cachedManifestPath();
   let cached: Awaited<ReturnType<typeof loadManifestFromCache>>;
@@ -260,7 +270,7 @@ export async function keysPullCommand(
   try {
     checkFetchAllowed(options.url, globalOpts);
     if (!globalOpts.quiet && !json) {
-      console.log(chalk.dim(`Fetching from ${clean(options.url)}...`));
+      console.log(chalk.dim(`Fetching from ${clean(shownUrl(options.url))}...`));
     }
 
     const manifest = await fetchManifest(options.url, globalOpts);
@@ -272,7 +282,7 @@ export async function keysPullCommand(
       console.log(
         toJson({
           success: true,
-          url: options.url,
+          url: shownUrl(options.url),
           cachedTo: cached.path,
           pulledFrom: cached.pulledFrom,
           publishedAt: manifest.publishedAt,

@@ -111,6 +111,10 @@ anchor.
   for localhost), refuses redirects, caches nothing invalid, and records the
   URL it fetched from. `verify` and `keys list` print that URL with the cache
   path.
+- A URL is fetched as given, but recorded and printed only as its origin and
+  path, never its query or fragment, so a token there is never written down.
+  A URL with a username or password in it is refused (exit 2): a key manifest
+  is public.
 - Every run that finds the signing key in the manifest prints where the keys
   came from and the key's fingerprint, the SHA-256 of its 32 raw bytes, even
   when a later check fails and under `--quiet`.
@@ -148,8 +152,8 @@ signer's word.
 | Code | Meaning |
 | --- | --- |
 | 0 | Success (for `diff`: no structural drift) |
-| 1 | Usage or other error, including `--check-coherence` on a v1 or v2 certificate or a PDF or DOCX source, and a refused `keys pull` URL |
-| 2 | The certificate is not strict JSON or its structure is invalid: for example a member name given twice, a number out of range, a root value that could be read two ways, or two ledger rows with the same step and ordinal (and `reproduce`, always) |
+| 1 | Usage or other error, including `--check-coherence` on a v1 or v2 certificate or a PDF or DOCX source, and a `keys` URL that is not https (or http for localhost) |
+| 2 | The certificate is not strict JSON or its structure is invalid: for example a member name given twice, a number out of range, a root value that could be read two ways, or two ledger rows with the same step and ordinal. Also a `keys` URL with a username or password in it, and `reproduce`, always |
 | 3 | A signature, hash or coherence check failed, including a signature not in its canonical form |
 | 4 | The signing key was not valid at `issuedAt`: revoked, or outside its validity window |
 | 5 | `diff`: structural drift (the stored core hash or document hash differs) |
