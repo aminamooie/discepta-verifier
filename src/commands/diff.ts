@@ -22,6 +22,7 @@ import {
   type AnalysisCertificate,
 } from '../lib/schema.js';
 import { diffCertificates, DriftType } from '../lib/diff.js';
+import { clean, printFailure, toJson } from '../lib/output.js';
 
 export interface DiffOptions {
   from: string;
@@ -66,24 +67,7 @@ function exitWithError(
   code: number,
   json = false
 ): never {
-  if (json) {
-    console.log(
-      JSON.stringify(
-        {
-          error: message,
-          details: details || undefined,
-          exitCode: code,
-        },
-        null,
-        2
-      )
-    );
-  } else {
-    console.error(chalk.red(`✗ ${message}`));
-    if (details) {
-      console.error(details);
-    }
-  }
+  printFailure(json, {}, message, details, code);
   process.exit(code);
 }
 
@@ -151,7 +135,7 @@ export async function diffCommand(
 
     // 4. Output results
     if (globalOpts.json) {
-      console.log(JSON.stringify(result, null, 2));
+      console.log(toJson(result));
     } else if (!globalOpts.quiet) {
       // Header
       if (diff.driftType === DriftType.None) {
@@ -177,29 +161,31 @@ export async function diffCommand(
         console.log('');
         console.log(chalk.dim('Findings Changes:'));
 
+        // Finding IDs come from the certificates: clean() them like every other value.
+        const ids = (list: string[]) => list.map(clean).join(', ');
         if (diff.findingsDiff.addedClaims.length > 0) {
-          console.log(`  Added claims: ${diff.findingsDiff.addedClaims.join(', ')}`);
+          console.log(`  Added claims: ${ids(diff.findingsDiff.addedClaims)}`);
         }
         if (diff.findingsDiff.removedClaims.length > 0) {
-          console.log(`  Removed claims: ${diff.findingsDiff.removedClaims.join(', ')}`);
+          console.log(`  Removed claims: ${ids(diff.findingsDiff.removedClaims)}`);
         }
         if (diff.findingsDiff.addedAssumptions.length > 0) {
-          console.log(`  Added assumptions: ${diff.findingsDiff.addedAssumptions.join(', ')}`);
+          console.log(`  Added assumptions: ${ids(diff.findingsDiff.addedAssumptions)}`);
         }
         if (diff.findingsDiff.removedAssumptions.length > 0) {
-          console.log(`  Removed assumptions: ${diff.findingsDiff.removedAssumptions.join(', ')}`);
+          console.log(`  Removed assumptions: ${ids(diff.findingsDiff.removedAssumptions)}`);
         }
         if (diff.findingsDiff.addedContradictions.length > 0) {
-          console.log(`  Added contradictions: ${diff.findingsDiff.addedContradictions.join(', ')}`);
+          console.log(`  Added contradictions: ${ids(diff.findingsDiff.addedContradictions)}`);
         }
         if (diff.findingsDiff.removedContradictions.length > 0) {
-          console.log(`  Removed contradictions: ${diff.findingsDiff.removedContradictions.join(', ')}`);
+          console.log(`  Removed contradictions: ${ids(diff.findingsDiff.removedContradictions)}`);
         }
         if (diff.findingsDiff.addedQuestions.length > 0) {
-          console.log(`  Added questions: ${diff.findingsDiff.addedQuestions.join(', ')}`);
+          console.log(`  Added questions: ${ids(diff.findingsDiff.addedQuestions)}`);
         }
         if (diff.findingsDiff.removedQuestions.length > 0) {
-          console.log(`  Removed questions: ${diff.findingsDiff.removedQuestions.join(', ')}`);
+          console.log(`  Removed questions: ${ids(diff.findingsDiff.removedQuestions)}`);
         }
 
         const totalChanges =

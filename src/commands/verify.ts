@@ -39,6 +39,7 @@ import { verifySignature } from '../lib/crypto.js';
 import { computeFindingsDataHash, computeCoreHash } from '../lib/hash.js';
 import { computeCandidateLedgerHash } from '../lib/candidate-ledger.js';
 import { checkCoherence } from '../lib/coherence.js';
+import { clean, printFailure, toJson } from '../lib/output.js';
 import {
   loadManifestFromFile,
   loadManifestFromUrl,
@@ -85,25 +86,7 @@ function exitWithError(
   code: number,
   json = false
 ): never {
-  if (json) {
-    console.log(
-      JSON.stringify(
-        {
-          valid: false,
-          error: message,
-          details: details || undefined,
-          exitCode: code,
-        },
-        null,
-        2
-      )
-    );
-  } else {
-    console.error(chalk.red(`✗ ${message}`));
-    if (details) {
-      console.error(details);
-    }
-  }
+  printFailure(json, { valid: false }, message, details, code);
   process.exit(code);
 }
 
@@ -393,15 +376,15 @@ export async function verifyCommand(
     }
 
     if (globalOpts.json) {
-      console.log(JSON.stringify(result, null, 2));
+      console.log(toJson(result));
     } else if (!globalOpts.quiet) {
       // Scope what this CLI run actually proved: "artifact integrity" for every
       // version; v3 adds an explicit claimLevel and the --check-coherence flag
       // for review-record verification. Pipeline reproducibility (LLM rerun) is
       // never proved here. See docs/certificates.md.
-      const schemaVersion = certificate.schemaVersion ?? 'analysis.cert.v1';
+      // Every certificate- or manifest-derived value goes through clean().
       console.log(chalk.green('✓ Certificate verification successful'));
-      console.log(`  Schema:      ${schemaVersion}`);
+      console.log(`  Schema:      ${clean(certificate.schemaVersion)}`);
       console.log(
         `  Verified:    artifact integrity ` +
           chalk.dim('(signature + hash chain + findingsCore/lineage rederivation)')
@@ -411,18 +394,18 @@ export async function verifyCommand(
           chalk.dim('(the LLM was not rerun — see docs/certificates.md)')
       );
       console.log('');
-      console.log(`  Analysis ID: ${certificate.analysisId}`);
-      console.log(`  Core Hash:   ${certificate.hashes.coreHash.substring(0, 23)}...`);
-      console.log(`  Signed with: ${keyId}`);
-      console.log(`  Key Status:  ${key.status}`);
-      console.log(`  Issued at:   ${certificate.issuedAt}`);
+      console.log(`  Analysis ID: ${clean(certificate.analysisId)}`);
+      console.log(`  Core Hash:   ${clean(certificate.hashes.coreHash.substring(0, 23))}...`);
+      console.log(`  Signed with: ${clean(keyId)}`);
+      console.log(`  Key Status:  ${clean(key.status)}`);
+      console.log(`  Issued at:   ${clean(certificate.issuedAt)}`);
       console.log('');
       console.log(chalk.dim('  FindingsCore:'));
       console.log(`    Claims: ${certificate.findingsCore.claims.length}`);
       console.log(`    Assumptions: ${certificate.findingsCore.assumptions.length}`);
       console.log(`    Contradictions: ${certificate.findingsCore.contradictions.length}`);
       console.log(`    Questions: ${certificate.findingsCore.questions.length}`);
-      console.log(`    Risk Score: ${certificate.findingsCore.metrics.riskScore}`);
+      console.log(`    Risk Score: ${clean(certificate.findingsCore.metrics.riskScore)}`);
     }
 
     process.exit(0);

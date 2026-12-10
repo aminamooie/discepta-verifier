@@ -26,6 +26,7 @@ import {
   type KeyManifest,
   type PublicKeyEntry,
 } from '../lib/manifest.js';
+import { clean, printFailure, toJson } from '../lib/output.js';
 
 export interface KeysListOptions {
   source?: 'network' | 'cache' | 'file';
@@ -74,25 +75,7 @@ function exitWithError(
   code: number,
   json = false
 ): never {
-  if (json) {
-    console.log(
-      JSON.stringify(
-        {
-          success: false,
-          error: message,
-          details: details || undefined,
-          exitCode: code,
-        },
-        null,
-        2
-      )
-    );
-  } else {
-    console.error(chalk.red(`✗ ${message}`));
-    if (details) {
-      console.error(details);
-    }
-  }
+  printFailure(json, { success: false }, message, details, code);
   process.exit(code);
 }
 
@@ -194,21 +177,22 @@ export async function keysListCommand(
     };
 
     if (globalOpts.json) {
-      console.log(JSON.stringify(result, null, 2));
+      console.log(toJson(result));
     } else if (!globalOpts.quiet) {
+      // Every manifest-derived value goes through clean().
       console.log(chalk.bold('Key Manifest'));
       console.log(`  Hash: ${manifestHash.substring(0, 23)}...`);
-      console.log(`  Published: ${manifest.publishedAt}`);
+      console.log(`  Published: ${clean(manifest.publishedAt)}`);
       console.log(`  Keys: ${keys.length}`);
       console.log('');
 
       for (const key of keys) {
         const statusColor = getStatusColor(key.status);
-        console.log(`  ${chalk.bold(key.keyId)}`);
-        console.log(`    Status: ${statusColor(key.status)}`);
-        console.log(`    Created: ${key.createdAt}`);
+        console.log(`  ${chalk.bold(clean(key.keyId))}`);
+        console.log(`    Status: ${statusColor(clean(key.status))}`);
+        console.log(`    Created: ${clean(key.createdAt)}`);
         if (key.expiresAt) {
-          console.log(`    Expires: ${key.expiresAt}`);
+          console.log(`    Expires: ${clean(key.expiresAt)}`);
         }
         console.log('');
       }
@@ -236,7 +220,7 @@ export async function keysPullCommand(
     const url = options.url || DEFAULT_KEY_URL;
 
     if (!globalOpts.quiet && !globalOpts.json) {
-      console.log(chalk.dim(`Fetching from ${url}...`));
+      console.log(chalk.dim(`Fetching from ${clean(url)}...`));
     }
 
     const manifest = await loadManifestFromUrl(url);
@@ -252,12 +236,12 @@ export async function keysPullCommand(
     };
 
     if (globalOpts.json) {
-      console.log(JSON.stringify(result, null, 2));
+      console.log(toJson(result));
     } else if (!globalOpts.quiet) {
       console.log(chalk.green('✓ Manifest cached successfully'));
-      console.log(`  Location: ${cachedPath}`);
+      console.log(`  Location: ${clean(cachedPath)}`);
       console.log(`  Hash: ${manifestHash.substring(0, 23)}...`);
-      console.log(`  Published: ${manifest.publishedAt}`);
+      console.log(`  Published: ${clean(manifest.publishedAt)}`);
       console.log(`  Keys: ${manifest.keys.length}`);
     }
 
