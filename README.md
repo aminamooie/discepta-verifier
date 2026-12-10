@@ -205,7 +205,9 @@ npm run build
 ```
 
 `npm test` builds `dist/` first, then runs every test, including tests that
-run the built command exactly as this README shows.
+run the built command exactly as this README shows. Development needs Node.js
+22.12 or later, the test runner's minimum; the command itself runs on Node.js
+22.
 
 ## How this was made
 
