@@ -2,7 +2,9 @@
  * What verify's human output says, through the built CLI.
  *
  * - Every field the signature does not cover is listed: the count first, the fields of the
- *   certificate format next, then any field the file added. Nothing is cut.
+ *   certificate format next, then any field the file added. No field is left out; a value past
+ *   200 characters is shortened, with its length, and anything nested more than 64 levels deep
+ *   is one entry saying so.
  * - A passing --check-coherence says so, naming the document.
  * - A qualified pass says so first, and --quiet keeps it: a revoked key under
  *   --allow-revoked, a v1 or v2 certificate's unsigned fields, a pipeline_reproducible claim.
@@ -62,6 +64,31 @@ describe('built CLI: verify output', () => {
     // Fields of the format come before the added ones, whatever the file's order.
     expect(stdout.indexOf('document.filename')).toBeLessThan(stdout.indexOf('filler0'));
     expect(stdout).not.toContain('more (see --json)');
+  });
+
+  it('shortens a value past 200 characters, giving its length, and --json gives it whole', () => {
+    const long = 'x'.repeat(300);
+    const certPath = writeJson(dir, 'long-value.json', { ...seal(v3Cert(), key), note: long });
+    const { status, stdout } = runCli(['verify', certPath, '--manifest', manifestPath]);
+    expect(status).toBe(0);
+    expect(stdout).toMatch(/\n +note +x{200}\.\.\. \(300 characters\)\n/);
+    expect(stdout).not.toContain('x'.repeat(201));
+    const json = JSON.parse(runCli(['verify', certPath, '--manifest', manifestPath, '--json']).stdout);
+    expect(json.notCoveredBySignature.note).toBe(long);
+  });
+
+  it('shows anything nested more than 64 levels deep as one entry saying so, in both outputs', () => {
+    let deep: unknown = 'bottom';
+    for (let i = 0; i < 70; i += 1) deep = { a: deep };
+    const certPath = writeJson(dir, 'deep.json', { ...seal(v3Cert(), key), deep });
+    const marker = '[nested more than 64 levels deep; not shown]';
+    const at = ['deep', ...Array<string>(64).fill('a')].join('.');
+    const { status, stdout } = runCli(['verify', certPath, '--manifest', manifestPath]);
+    expect(status).toBe(0);
+    expect(stdout).toContain(`${at}  ${marker}`);
+    expect(stdout).not.toContain('bottom');
+    const json = JSON.parse(runCli(['verify', certPath, '--manifest', manifestPath, '--json']).stdout);
+    expect(json.notCoveredBySignature).toMatchObject({ [at]: marker });
   });
 
   it('a passing --check-coherence says so, naming the document', () => {

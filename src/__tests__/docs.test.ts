@@ -304,13 +304,23 @@ describe('claims', () => {
   });
 
   it('describe the output as it is: every field, the count first, and --quiet keeping qualifications', () => {
-    expect(flat(DOCS)).toContain('Nothing is left out, however many fields there are.');
+    expect(flat(DOCS)).toContain('No field is left out, however many there are.');
+    expect(flat(DOCS)).not.toContain('Nothing is left out');
     expect(flat(DOCS)).toContain('gives the number of fields first');
     expect(flat(DOCS)).toContain('"Verified: review-record coherence against" and its full path');
     expect(flat(DOCS)).toContain(
       'It still prints the first line, every `!` line, the coherence line, where the keys came from and the fingerprint.'
     );
     expect(flat(DOCS)).toContain('`keys list` lists every key in the manifest with its fingerprint, including expired and revoked keys');
+  });
+
+  it('say what the field list shortens: long values and deep nesting', () => {
+    expect(flat(DOCS)).toContain(
+      'A value longer than 200 characters shows its first 200 and its length; `--json` gives it whole.'
+    );
+    expect(flat(DOCS)).toContain(
+      'A value nested more than 64 levels deep shows, in both outputs, as one entry at that depth: "[nested more than 64 levels deep; not shown]".'
+    );
   });
 
   it('give the one JSON failure shape every command uses', () => {

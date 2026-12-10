@@ -214,10 +214,14 @@ with `findingsCore` and the v3 ledger as single entries. "Not covered by the
 signature (could have been changed after signing)" gives the number of fields
 first, then the fields the certificate format defines, such as
 `document.filename`, then, under "Not part of the certificate format", every
-field the file adds that the format does not define. Nothing is left out,
-however many fields there are. A key that is not a plain identifier is quoted
-as JSON in its path, so a top-level key named `hashes.coreHash` shows as
-`["hashes.coreHash"]`, never as the signed `hashes.coreHash`.
+field the file adds that the format does not define. No field is left out,
+however many there are. Two things are shortened. A value longer than 200
+characters shows its first 200 and its length; `--json` gives it whole. A
+value nested more than 64 levels deep shows, in both outputs, as one entry at
+that depth: "[nested more than 64 levels deep; not shown]". A key that is not
+a plain identifier is quoted as JSON in its path, so a top-level key named
+`hashes.coreHash` shows as `["hashes.coreHash"]`, never as the signed
+`hashes.coreHash`.
 
 `--json` output carries the same: `verdict`, `warnings`, `coveredBySignature`
 (`fields`, a map from dotted path to value, and `structures`),
