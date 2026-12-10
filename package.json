@@ -1,0 +1,44 @@
+{
+  "name": "discepta-verifier",
+  "version": "0.1.0",
+  "description": "Offline verifier for Discepta analysis certificates (analysis.cert v1-v3): checks Ed25519 signatures and recomputes the signed hashes",
+  "license": "MIT",
+  "author": "Amin Amooie",
+  "type": "module",
+  "bin": {
+    "discepta-verifier": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "docs",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "prepack": "npm run build"
+  },
+  "keywords": [
+    "discepta",
+    "verification",
+    "certificate",
+    "ed25519",
+    "cli"
+  ],
+  "dependencies": {
+    "chalk": "^5.3.0",
+    "commander": "^12.1.0",
+    "tweetnacl": "^1.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}
