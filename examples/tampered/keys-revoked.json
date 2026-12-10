@@ -6,7 +6,7 @@
     {
       "keyId": "example-key-1",
       "algo": "eddsa_ed25519",
-      "publicKeyBase64": "iZvvQdCuQVbgldoR4ZGPA+O5QuN//0qLXSpZB11o29Y=",
+      "publicKeyBase64": "r9kwcdkQBRe45Y4uj46rKLNszUaqSosVicIXQHaUHd4=",
       "createdAt": "2026-12-01T00:00:00.000Z",
       "status": "revoked",
       "revokedAt": "2026-12-10T12:00:00.000Z"

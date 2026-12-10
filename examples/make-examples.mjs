@@ -197,7 +197,7 @@ function unsealedCertificate() {
           title: 'Revenue doubles within six months',
           description: 'The memo gives no basis for doubling revenue so soon after opening.',
           severity: 'high',
-          evidence: QUOTES.claim,
+          evidence: [QUOTES.claim],
         },
       ],
       assumptions: [
@@ -207,7 +207,7 @@ function unsealedCertificate() {
           title: 'Mill Street has the same foot traffic as Station Road',
           description: 'No count of passers-by on Mill Street is offered.',
           severity: 'medium',
-          evidence: QUOTES.assumption,
+          evidence: [QUOTES.assumption],
         },
       ],
       contradictions: [
@@ -217,7 +217,7 @@ function unsealedCertificate() {
           title: 'Margins hold while wages rise',
           description: 'Rising wages lower the margin unless prices rise, which the memo does not plan.',
           severity: 'medium',
-          evidence: QUOTES.contradiction,
+          evidence: [QUOTES.contradiction],
         },
       ],
       questions: [
@@ -227,7 +227,7 @@ function unsealedCertificate() {
           title: 'Who runs the second kitchen?',
           description: 'One head baker for two kitchens needs a schedule.',
           severity: 'low',
-          evidence: QUOTES.question,
+          evidence: [QUOTES.question],
         },
       ],
       metrics: { totalFindings: 4, riskScore: 58, criticalCount: 0 },

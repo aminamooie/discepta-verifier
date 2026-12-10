@@ -15,8 +15,20 @@ import { join } from 'node:path';
 import nacl from 'tweetnacl';
 import { ROOT, runCli } from './helpers/cli.js';
 import { tempDir } from './helpers/fixtures.js';
+import type { CertificateFinding } from '../lib/schema.js';
 
 const EXAMPLES = join(ROOT, 'examples');
+
+/** True only when A and B are the same type. */
+type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+/** The issuer's type at 5e295dc4 is `evidence?: string[]`; the typecheck fails if this one differs. */
+const EVIDENCE_TYPE_IS_THE_ISSUERS: Same<CertificateFinding['evidence'], string[] | undefined> = true;
+
+/** Every finding in a certificate file, of all four kinds. */
+function findingsIn(path: string): CertificateFinding[] {
+  const cert = JSON.parse(readFileSync(path, 'utf-8'));
+  return ['claims', 'assumptions', 'contradictions', 'questions'].flatMap((kind) => cert.findingsCore[kind]);
+}
 
 interface Case {
   name: string;
@@ -103,6 +115,19 @@ describe('a fresh run of make-examples.mjs', () => {
     const freshKeys = read(dir, 'keys.json');
     freshKeys.keys[0].publicKeyBase64 = committedKeys.keys[0].publicKeyBase64;
     expect(freshKeys).toEqual(committedKeys);
+  });
+
+  it("writes each finding's evidence as a list of quotes, the type the issuer gives it", () => {
+    expect(EVIDENCE_TYPE_IS_THE_ISSUERS).toBe(true);
+    for (const path of [join(EXAMPLES, 'certificate.json'), join(dir, 'certificate.json')]) {
+      const findings = findingsIn(path);
+      expect(findings).toHaveLength(4);
+      for (const finding of findings) {
+        expect(Array.isArray(finding.evidence), `${path} ${finding.id}`).toBe(true);
+        expect(finding.evidence?.length).toBeGreaterThan(0);
+        for (const quote of finding.evidence ?? []) expect(typeof quote).toBe('string');
+      }
+    }
   });
 });
 

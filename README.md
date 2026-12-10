@@ -78,7 +78,7 @@ not cover it; the output lists it under "Not covered by the signature". Expect e
 node dist/index.js verify examples/tampered/filename.json --manifest examples/keys.json
 ```
 
-The keys in a manifest, each with its fingerprint. Expect exit code 0, with "sha256:41700319bc82cb14c604cb3c06bf34361246efca226c95c2b2f89a4458779f0e".
+The keys in a manifest, each with its fingerprint. Expect exit code 0, with "sha256:96c2aa25c7f16dbc54b510adb00e65dfd31ed788befbf882884ff8c34aba3c69".
 
 ```sh
 node dist/index.js keys list --manifest examples/keys.json
@@ -124,7 +124,7 @@ through a channel you trust. **There are no official Discepta keys or
 fingerprints to pin yet.** Until there are, a pass proves only that the holder
 of the key in your manifest signed the certificate. The key in
 `examples/keys.json`, fingerprint
-`sha256:41700319bc82cb14c604cb3c06bf34361246efca226c95c2b2f89a4458779f0e`,
+`sha256:96c2aa25c7f16dbc54b510adb00e65dfd31ed788befbf882884ff8c34aba3c69`,
 is a throwaway made for the examples: trust it for nothing else.
 
 ## What a pass means

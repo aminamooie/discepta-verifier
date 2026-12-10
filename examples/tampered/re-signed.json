@@ -23,10 +23,10 @@
     "coreSchemaVersion": "v2"
   },
   "hashes": {
-    "coreHash": "sha256:937fbe88c09bbce8e0976eb811e3828e5f10a408c995507ac7801597eff9235a",
-    "findingsDataHash": "sha256:92b5652d04f0a0b91a658ac7673b46b7d47b5fccf3c4a162455c7e47c709895e",
+    "coreHash": "sha256:6f1461f2c393fff582cf98301e4b5cc53b2d114a17124396eff9a5e0ceaa946d",
+    "findingsDataHash": "sha256:c21c4c85de17da21ebad76c7b28ff78acec4cf6f2642dbc25353f182906dadb0",
     "candidateLedgerHash": "sha256:2feda587f37acfd0e18a7e2487026f2ca8633e37b34cfaebe2cd24d4aa0ac964",
-    "certificateRootHash": "sha256:a37b23f97da12a015286e812011d1e89cadc92772e5ffd1014823b4ad541e168"
+    "certificateRootHash": "sha256:040c9e36e799b4663e00f5b45e6bdd5a6bce1ce533a8f2fb621d15faf65b8d92"
   },
   "findingsCore": {
     "claims": [
@@ -36,7 +36,9 @@
         "title": "Revenue doubles within six months",
         "description": "The memo gives no basis for doubling revenue so soon after opening.",
         "severity": "high",
-        "evidence": "The new shop will double monthly revenue within six months of opening."
+        "evidence": [
+          "The new shop will double monthly revenue within six months of opening."
+        ]
       }
     ],
     "assumptions": [
@@ -46,7 +48,9 @@
         "title": "Mill Street has the same foot traffic as Station Road",
         "description": "No count of passers-by on Mill Street is offered.",
         "severity": "medium",
-        "evidence": "Foot traffic on Mill Street matches our current corner on Station Road."
+        "evidence": [
+          "Foot traffic on Mill Street matches our current corner on Station Road."
+        ]
       }
     ],
     "contradictions": [
@@ -56,7 +60,9 @@
         "title": "Margins hold while wages rise",
         "description": "Rising wages lower the margin unless prices rise, which the memo does not plan.",
         "severity": "medium",
-        "evidence": "Profit margins will stay at 18 percent while wages rise."
+        "evidence": [
+          "Profit margins will stay at 18 percent while wages rise."
+        ]
       }
     ],
     "questions": [
@@ -66,7 +72,9 @@
         "title": "Who runs the second kitchen?",
         "description": "One head baker for two kitchens needs a schedule.",
         "severity": "low",
-        "evidence": "The current head baker can run both kitchens without extra staff."
+        "evidence": [
+          "The current head baker can run both kitchens without extra staff."
+        ]
       }
     ],
     "metrics": {
@@ -198,7 +206,7 @@
     "signature": {
       "algorithm": "eddsa_ed25519",
       "publicKeyId": "example-key-1",
-      "signatureB64": "AEel4398ZTp7/Jujp8temrl6DKXN+81HuW43BgNFUw30aKs0Ce5lsE/M2+QarR+6yOm1X8HmHtwrABoicRxyCw=="
+      "signatureB64": "9udypn1l/6Rfix1ixOFVY4iyn+ZXW9dsFpkrJOjgRi8/AXEVoQ9gh8isTK4odWzt4XzaiOgvtyzY65/WoC8wBw=="
     }
   }
 }
