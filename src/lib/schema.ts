@@ -241,7 +241,7 @@ export function validateCertificateStructure(cert: unknown): ValidationResult {
 
   // v3 has a distinct shape — delegate so the v1/v2 path below is unaffected by it.
   if (c.schemaVersion === CERTIFICATE_SCHEMA_VERSION_V3) {
-    return validateCertificateV3Structure(c);
+    return withRootComponentChecks(c, validateCertificateV3Structure(c));
   }
 
   // Required top-level fields
@@ -345,7 +345,7 @@ export function validateCertificateStructure(cert: unknown): ValidationResult {
     }
   }
 
-  return { valid: errors.length === 0, errors };
+  return withRootComponentChecks(c, { valid: errors.length === 0, errors });
 }
 
 /**
@@ -548,6 +548,192 @@ function validateCandidateLedgerRows(rows: unknown[], errors: string[]): void {
       errors.push(`candidateLedger[${i}].repair_succeeded must be a boolean`);
     }
   });
+
+  // The ledger hash sorts rows by (step_id, ordinal_in_step). Two rows that share both
+  // would hash in file order, so the hash would no longer cover the rows as a set. The
+  // issuer's database allows one row per pair (a unique index on analysis, step_id and
+  // ordinal_in_step), so a certificate it issued never has such a tie.
+  const firstRowFor = new Map<string, number>();
+  rows.forEach((row, i) => {
+    if (row === null || typeof row !== 'object' || Array.isArray(row)) return;
+    const r = row as Record<string, unknown>;
+    if (typeof r.step_id !== 'string' || typeof r.ordinal_in_step !== 'number') return;
+    const pair = JSON.stringify([r.step_id, r.ordinal_in_step]);
+    const first = firstRowFor.get(pair);
+    if (first === undefined) {
+      firstRowFor.set(pair, i);
+    } else {
+      errors.push(
+        `candidateLedger[${i}] has the same step_id and ordinal_in_step as candidateLedger[${first}] ` +
+          `(${pair}): the issuer keeps one row per pair, and the ledger hash would depend on their order`
+      );
+    }
+  });
+}
+
+// ============================================================================
+// Root components
+// ============================================================================
+
+/**
+ * How a value the root joins must be written: text (a string), or a byte count.
+ * Absent and null are always allowed: the root writes them, like "", as an empty string.
+ */
+type RootComponentKind = 'text' | 'byteSize';
+
+const LEGACY_ROOT_COMPONENTS: Array<[string[], RootComponentKind]> = [
+  [['schemaVersion'], 'text'],
+  [['hashes', 'coreHash'], 'text'],
+  [['lineage', 'engineVersion'], 'text'],
+  [['lineage', 'promptSetVersion'], 'text'],
+  [['lineage', 'coreSchemaVersion'], 'text'],
+];
+
+const V2_ROOT_COMPONENTS: Array<[string[], RootComponentKind]> = [
+  ...LEGACY_ROOT_COMPONENTS,
+  [['lineage', 'sourceLineage', 'sourceAnalysisId'], 'text'],
+  [['lineage', 'sourceLineage', 'sourceCoreHash'], 'text'],
+];
+
+/** The 24 values of the v3 root, in root order (the first is the constant schema version). */
+const V3_ROOT_COMPONENTS: Array<[string[], RootComponentKind]> = [
+  [['schemaVersion'], 'text'],
+  [['claimLevel'], 'text'],
+  [['issuedAt'], 'text'],
+  [['analysisId'], 'text'],
+  [['document', 'documentHash'], 'text'],
+  [['document', 'byteSize'], 'byteSize'],
+  [['document', 'canonicalTextHash'], 'text'],
+  [['document', 'textExtractorVersion'], 'text'],
+  [['hashes', 'coreHash'], 'text'],
+  [['hashes', 'findingsDataHash'], 'text'],
+  [['hashes', 'candidateLedgerHash'], 'text'],
+  [['hashes', 'candidateLedgerFileHash'], 'text'],
+  [['hashes', 'candidateLedgerByteSize'], 'byteSize'],
+  [['hashes', 'reproducibilityProfileHash'], 'text'],
+  [['hashes', 'reviewerAttestationHash'], 'text'],
+  [['lineage', 'engineVersion'], 'text'],
+  [['lineage', 'promptSetVersion'], 'text'],
+  [['lineage', 'promptSetHash'], 'text'],
+  [['lineage', 'contractVersion'], 'text'],
+  [['lineage', 'compilerVersion'], 'text'],
+  [['lineage', 'normalizerVersion'], 'text'],
+  [['lineage', 'coreSchemaVersion'], 'text'],
+  [['lineage', 'sourceLineage', 'sourceAnalysisId'], 'text'],
+  [['lineage', 'sourceLineage', 'sourceCoreHash'], 'text'],
+];
+
+/** The value at `path`, read the way the root reconstruction reads it. */
+function rootValueAt(c: Record<string, unknown>, path: string[]): unknown {
+  let value: unknown = c;
+  for (const key of path) {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    value = (value as Record<string, unknown>)[key];
+  }
+  return value;
+}
+
+function describeValue(value: unknown): string {
+  if (Array.isArray(value)) return 'an array';
+  if (value !== null && typeof value === 'object') return 'an object';
+  const text = JSON.stringify(value) ?? String(value);
+  return `${typeof value} ${text.length > 60 ? `${text.slice(0, 60)}...` : text}`;
+}
+
+function codePoint(code: number): string {
+  return `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
+}
+
+/** The first C0 control character (U+0000 to U+001F) in `text`, if any. */
+function firstControlCharacter(text: string): number | null {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20) return code;
+  }
+  return null;
+}
+
+/** The first half of a UTF-16 surrogate pair that stands alone in `text`, if any. */
+function firstLoneSurrogate(text: string): number | null {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1;
+        continue;
+      }
+      return code;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) return code;
+  }
+  return null;
+}
+
+/**
+ * Reject any value the root joins that a reader could take two ways.
+ *
+ * The root is the root values joined with newlines, then hashed. That text is unambiguous
+ * only if no value contains a newline (or any other C0 control character), every value is
+ * text or a byte count rather than an object or array (which would be written as
+ * "[object Object]" or as its items joined by commas), and no string holds a lone surrogate
+ * (UTF-8 writes it as U+FFFD, the same as a real U+FFFD). Each check only rejects input; the
+ * root itself is computed exactly as before. The issuer writes these values as UUIDs,
+ * timestamps, version names, hashes and byte counts, so a certificate it issued always passes.
+ */
+export function rootComponentErrors(c: Record<string, unknown>): string[] {
+  const components =
+    c.schemaVersion === CERTIFICATE_SCHEMA_VERSION_V3
+      ? V3_ROOT_COMPONENTS
+      : c.schemaVersion === CERTIFICATE_SCHEMA_VERSION_V2
+        ? V2_ROOT_COMPONENTS
+        : LEGACY_ROOT_COMPONENTS;
+  const errors: string[] = [];
+
+  if (c.schemaVersion === CERTIFICATE_SCHEMA_VERSION_V3) {
+    const sourceLineage = rootValueAt(c, ['lineage', 'sourceLineage']);
+    if (sourceLineage !== undefined && sourceLineage !== null) {
+      if (typeof sourceLineage !== 'object' || Array.isArray(sourceLineage)) {
+        errors.push(`lineage.sourceLineage must be an object or null, not ${describeValue(sourceLineage)}`);
+      }
+    }
+  }
+
+  for (const [path, kind] of components) {
+    const value = rootValueAt(c, path);
+    if (value === undefined || value === null) continue;
+    const name = path.join('.');
+    if (kind === 'byteSize') {
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+        errors.push(`${name} must be a whole number of bytes from 0 to 2^53 - 1, or null; got ${describeValue(value)}`);
+      }
+      continue;
+    }
+    if (typeof value !== 'string') {
+      errors.push(`${name} must be a string or null; got ${describeValue(value)}`);
+      continue;
+    }
+    const control = firstControlCharacter(value);
+    if (control !== null) {
+      errors.push(
+        `${name} contains the control character ${codePoint(control)}: the root joins its values ` +
+          'with newlines, so it could not tell where this value ends'
+      );
+    }
+    const surrogate = firstLoneSurrogate(value);
+    if (surrogate !== null) {
+      errors.push(
+        `${name} contains a lone surrogate, ${codePoint(surrogate)}: the root would encode it ` +
+          'the same as U+FFFD'
+      );
+    }
+  }
+  return errors;
+}
+
+function withRootComponentChecks(c: Record<string, unknown>, result: ValidationResult): ValidationResult {
+  const errors = [...result.errors, ...rootComponentErrors(c)];
+  return { valid: errors.length === 0, errors };
 }
 
 // ============================================================================
