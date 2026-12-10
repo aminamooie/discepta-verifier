@@ -3,11 +3,9 @@
  *
  * Key manifest management
  *
- * Tests cover:
- * - keys list: network, cache, file sources
- * - keys pull: successful pull, offline mode rejection
- * - Error handling: schema errors (exit 7), network errors (exit 9)
- * - ManifestSchemaError vs network error differentiation
+ * Tests cover the manifest library the keys commands use: loading, validation, key lookup,
+ * active-key selection, manifest hashing, and ManifestSchemaError. The commands themselves
+ * are tested through the built CLI in key-sources.test.ts.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -318,33 +316,8 @@ describe('keys command integration', () => {
     });
   });
 
-  describe('offline mode flag behavior', () => {
-    it('should reject keys pull in offline mode', () => {
-      // This tests the offline mode logic - when network=false,
-      // pull should fail with exit 9
-
-      // The actual command implementation checks globalOpts.network === false
-      // We're testing the logic pattern here
-      const globalOpts = { network: false, json: false };
-
-      // Simulate the check that would happen in keysPullCommand
-      if (globalOpts.network === false) {
-        // This is what the command does - in real code it exits with code 9
-        expect(true).toBe(true); // Would call exitWithError('Cannot pull in offline mode', null, 9)
-      }
-    });
-
-    it('should allow keys list from cache in offline mode', () => {
-      // In offline mode, keys list should fall back to cache
-      const globalOpts = { network: false, json: false };
-
-      // When network=false and source='network', the command should try cache
-      if (globalOpts.network === false) {
-        // This simulates the logic - it would try loadManifestFromCache()
-        expect(true).toBe(true);
-      }
-    });
-  });
+  // The keys commands themselves (pull, list, --no-network, the per-user cache) are tested
+  // through the built CLI in key-sources.test.ts.
 });
 
 describe('ManifestSchemaError handling', () => {

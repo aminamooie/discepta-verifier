@@ -42,9 +42,10 @@ are right.
 4. Recompute `coreHash` from the metrics, `engineVersion`, `promptSetVersion`
    and `findingsDataHash` (exit 3).
 5. For v3, recompute `candidateLedgerHash` from the embedded ledger (exit 3).
-6. Look up `verification.signature.publicKeyId` in the key manifest (exit 3 if
-   the key is not there, exit 7 if the manifest is malformed, exit 9 if there
-   is no manifest).
+6. Look up `verification.signature.publicKeyId` in the key manifest (see
+   [Where the keys come from](#where-the-keys-come-from)): exit 3 if the key is
+   not there, exit 7 if the manifest cannot be read or is malformed, exit 9 if
+   there is no manifest.
 7. Check the Ed25519 signature over the root hash with that public key
    (exit 3).
 
@@ -65,9 +66,9 @@ the root and signature would still check out.
 ### What a pass does not prove
 
 - **That the key is Discepta's.** The verifier trusts whatever key manifest you
-  give it: the manifest is the trust anchor. Get it from a source you trust and
-  compare its hash (`keys list` prints one) with a copy you obtained another
-  way.
+  give it: the manifest is the trust anchor. Compare the signing key's
+  fingerprint, which every run prints, with one the issuer publishes. See
+  [Where the keys come from](#where-the-keys-come-from).
 - **That the findings are correct, complete or well reasoned.** A certificate
   records what an analysis produced. It is not a review of that analysis.
 - **Anything about the fields the signature does not cover** (see the next
@@ -104,6 +105,35 @@ the root and signature would still check out.
 
 `verification.signature.publicKeyId` is not in the root. It only picks the key;
 pointing it at a different key makes the signature check fail.
+
+### Where the keys come from
+
+A certificate verifies if any key in the manifest signed it, so whoever picks
+the manifest picks what verifies. `verify` therefore reads keys from exactly
+two places:
+
+1. the file you name with `--manifest <file>`; or else
+2. the per-user cache, which only `keys pull --url <url>` writes:
+   `$XDG_CACHE_HOME/discepta-verifier/manifest.json` when `XDG_CACHE_HOME` is
+   an absolute path, otherwise `~/.cache/discepta-verifier/manifest.json`.
+
+It never reads keys from the current directory, where a downloaded folder
+could ship a manifest holding its own key next to a forged certificate, and it
+never uses the network. `keys pull` takes no default URL, fetches only over
+`https://` (plain `http://` only for `localhost`), refuses redirects, and
+caches nothing unless the manifest is valid.
+
+Every run that reaches the key prints where the manifest came from and the
+signing key's fingerprint: `sha256:` and the hex SHA-256 of the 32 raw
+public-key bytes (not of the base64 text). `--json` output carries the same in
+`key.source`, `key.path` and `key.fingerprint`, and `keys list` prints the
+fingerprint of every key.
+
+Trust rests on comparing that fingerprint with one the issuer publishes
+through a channel you trust. Discepta has not yet published official keys or
+fingerprints, so there is nothing official to pin yet; until it does, a pass
+only proves that the holder of the key in your manifest signed the
+certificate.
 
 ## Review-record coherence: `verify --check-coherence <doc>`
 

@@ -2,10 +2,20 @@
  * Key Manifest Service for CLI
  *
  * Loads, validates, and queries the public key manifest.
+ *
+ * The manifest is the trust anchor: a certificate verifies if it is signed by any key the
+ * manifest lists. Keys therefore come from exactly two places, and never from the current
+ * directory, where a downloaded folder could ship its own keys:
+ *   1. a manifest file the user names with --manifest, or
+ *   2. the per-user cache, which only `keys pull --url` writes:
+ *      $XDG_CACHE_HOME/discepta-verifier/manifest.json when XDG_CACHE_HOME is an absolute
+ *      path, else ~/.cache/discepta-verifier/manifest.json.
  */
 
-import { readFile, writeFile, mkdir } from 'fs/promises';
-import { join, resolve } from 'path';
+import { createHash } from 'node:crypto';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { sha256Hex, stableJSONStringify } from './hash.js';
 
 // ============================================================================
@@ -13,8 +23,8 @@ import { sha256Hex, stableJSONStringify } from './hash.js';
 // ============================================================================
 
 export const MANIFEST_SCHEMA_VERSION = 'keys.v1' as const;
-export const DEFAULT_KEY_URL = 'https://discepta.com/api/keys';
-export const CACHE_DIR = '.cache/keys';
+export const CACHE_APP_DIR = 'discepta-verifier';
+export const FETCH_TIMEOUT_MS = 30_000;
 
 // ============================================================================
 // Types
@@ -51,6 +61,53 @@ export class ManifestSchemaError extends Error {
     super(message);
     this.name = 'ManifestSchemaError';
   }
+}
+
+/** A manifest URL this verifier refuses to fetch (exit 1): not https, or not a URL. */
+export class ManifestUrlError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ManifestUrlError';
+  }
+}
+
+/** Where a manifest was loaded from, for the output. */
+export interface KeySource {
+  kind: 'manifest' | 'cache' | 'url';
+  /** Absolute file path, or the URL for kind 'url'. */
+  location: string;
+}
+
+// ============================================================================
+// Per-user cache location
+// ============================================================================
+
+/**
+ * The per-user cache directory. XDG_CACHE_HOME counts only when it is an absolute path (the
+ * XDG rule); a relative value would put the trust anchor under the current directory.
+ */
+export function userCacheDir(env: NodeJS.ProcessEnv = process.env): string {
+  const xdg = env.XDG_CACHE_HOME;
+  const base = xdg && isAbsolute(xdg) ? xdg : join(homedir(), '.cache');
+  return join(base, CACHE_APP_DIR);
+}
+
+/** The cached manifest that `keys pull --url` writes and `verify` reads. */
+export function cachedManifestPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(userCacheDir(env), 'manifest.json');
+}
+
+// ============================================================================
+// Fingerprints
+// ============================================================================
+
+/**
+ * A public key's fingerprint: `sha256:` and the hex SHA-256 of the raw public-key bytes (the
+ * 32 bytes the base64 decodes to, not the base64 text). Compare it with a fingerprint the
+ * issuer publishes.
+ */
+export function publicKeyFingerprint(publicKeyBase64: string): string {
+  return 'sha256:' + createHash('sha256').update(Buffer.from(publicKeyBase64, 'base64')).digest('hex');
 }
 
 // ============================================================================
@@ -157,11 +214,38 @@ export async function loadManifestFromFile(path: string): Promise<KeyManifest> {
   return loadManifest(content);
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname);
+}
+
 /**
- * Load manifest from a URL.
+ * Check a manifest URL before fetching it. A fetched manifest becomes the trust anchor, so it
+ * must come over https; plain http is allowed only for a server on this machine.
  */
-export async function loadManifestFromUrl(url: string): Promise<KeyManifest> {
-  const response = await fetch(url);
+export function checkManifestUrl(raw: string): URL {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ManifestUrlError(`Not a valid URL: ${raw}`);
+  }
+  if (url.protocol === 'https:') return url;
+  if (url.protocol === 'http:' && isLoopbackHost(url.hostname)) return url;
+  throw new ManifestUrlError(
+    `Refusing ${url.protocol}// for a key manifest: use https:// (plain http:// is allowed only for localhost)`
+  );
+}
+
+/**
+ * Load manifest from a URL (https, or http on this machine). Redirects are refused: the URL
+ * given is the URL fetched.
+ */
+export async function loadManifestFromUrl(raw: string): Promise<KeyManifest> {
+  const url = checkManifestUrl(raw);
+  const response = await fetch(url, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
   if (!response.ok) {
     throw new Error(`Failed to fetch manifest: ${response.status} ${response.statusText}`);
   }
@@ -170,15 +254,21 @@ export async function loadManifestFromUrl(url: string): Promise<KeyManifest> {
 }
 
 /**
- * Load manifest from cache.
+ * Load the manifest from the per-user cache. Returns null only when there is no cached
+ * manifest; a cached manifest that is invalid throws ManifestSchemaError.
  */
-export async function loadManifestFromCache(): Promise<KeyManifest | null> {
+export async function loadManifestFromCache(
+  env: NodeJS.ProcessEnv = process.env
+): Promise<{ manifest: KeyManifest; path: string } | null> {
+  const path = cachedManifestPath(env);
+  let content: string;
   try {
-    const cachePath = resolve(process.cwd(), CACHE_DIR, 'manifest.json');
-    return await loadManifestFromFile(cachePath);
-  } catch {
-    return null;
+    content = await readFile(path, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
   }
+  return { manifest: loadManifest(content), path };
 }
 
 // ============================================================================
@@ -233,24 +323,26 @@ export function getActiveSigningKey(manifest: KeyManifest): PublicKeyEntry | nul
 // ============================================================================
 
 /**
- * Cache a manifest locally with timestamped archive.
+ * Write a manifest to the per-user cache (readable and writable by this user only), with a
+ * timestamped archive copy. Only `keys pull --url` calls this.
  */
-export async function cacheManifest(manifest: KeyManifest): Promise<string> {
-  const cacheDir = resolve(process.cwd(), CACHE_DIR);
-
-  // Ensure cache directory exists
-  await mkdir(cacheDir, { recursive: true });
+export async function cacheManifest(
+  manifest: KeyManifest,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<string> {
+  const cacheDir = userCacheDir(env);
+  await mkdir(cacheDir, { recursive: true, mode: 0o700 });
 
   const manifestJson = JSON.stringify(manifest, null, 2);
 
   // Write current version
   const currentPath = join(cacheDir, 'manifest.json');
-  await writeFile(currentPath, manifestJson, 'utf-8');
+  await writeFile(currentPath, manifestJson, { encoding: 'utf-8', mode: 0o600 });
 
   // Write timestamped archive
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const archivePath = join(cacheDir, `manifest-${timestamp}.json`);
-  await writeFile(archivePath, manifestJson, 'utf-8');
+  await writeFile(archivePath, manifestJson, { encoding: 'utf-8', mode: 0o600 });
 
   return currentPath;
 }

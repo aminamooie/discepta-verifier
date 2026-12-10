@@ -4,38 +4,46 @@
  * Key manifest management (list, pull).
  *
  * Subcommands:
- * - list: Display keys from manifest (network, cache, or file)
- * - pull: Fetch and cache latest manifest from network
+ * - pull --url <url>: fetch a manifest (https, or http on this machine), validate it, and
+ *   write it to the per-user cache that `verify` reads. There is no default URL.
+ * - list: show the keys in the per-user cache, in a file (--manifest) or at a URL (--url),
+ *   each with its fingerprint.
  *
  * Exit Codes:
  * - 0: Success
- * - 1: Generic error
- * - 7: Key manifest schema error
- * - 9: Network error
+ * - 1: Generic or usage error (including a refused URL, or no cached manifest for list)
+ * - 7: Key manifest unreadable or invalid
+ * - 9: Network error, or network access refused with --no-network
  */
 
+import { resolve } from 'path';
 import chalk from 'chalk';
 import {
   loadManifestFromFile,
   loadManifestFromUrl,
   loadManifestFromCache,
   cacheManifest,
+  cachedManifestPath,
   computeManifestHash,
-  DEFAULT_KEY_URL,
+  publicKeyFingerprint,
   ManifestSchemaError,
+  ManifestUrlError,
   type KeyManifest,
+  type KeySource,
   type PublicKeyEntry,
 } from '../lib/manifest.js';
 import { clean, printFailure, toJson } from '../lib/output.js';
 
 export interface KeysListOptions {
-  source?: 'network' | 'cache' | 'file';
-  file?: string;
+  /** Manifest file to show instead of the per-user cache. */
+  manifest?: string;
+  /** Manifest URL to show instead of the per-user cache (not cached). */
+  url?: string;
   showExpired?: boolean;
 }
 
 export interface KeysPullOptions {
-  url?: string;
+  url: string;
 }
 
 export interface GlobalOptions {
@@ -43,27 +51,24 @@ export interface GlobalOptions {
   quiet?: boolean;
   /** Commander sets this to false when --no-network is passed */
   network?: boolean;
-  keyFile?: string;
 }
 
-interface KeyListResult {
-  manifestHash: string;
-  publishedAt: string;
-  keyCount: number;
-  keys: Array<{
-    keyId: string;
-    status: string;
-    createdAt: string;
-    expiresAt?: string;
-  }>;
+interface KeyView {
+  keyId: string;
+  status: string;
+  fingerprint: string;
+  createdAt: string;
+  expiresAt?: string;
 }
 
-interface KeyPullResult {
-  success: boolean;
-  cachedTo: string;
-  manifestHash: string;
-  publishedAt: string;
-  keyCount: number;
+function keyView(key: PublicKeyEntry): KeyView {
+  return {
+    keyId: key.keyId,
+    status: key.status,
+    fingerprint: publicKeyFingerprint(key.publicKeyBase64),
+    createdAt: key.createdAt,
+    ...(key.expiresAt !== undefined ? { expiresAt: key.expiresAt } : {}),
+  };
 }
 
 /**
@@ -79,68 +84,77 @@ function exitWithError(
   process.exit(code);
 }
 
+/** Human lines for a manifest's keys, every value cleaned. */
+function printKeys(keys: KeyView[]): void {
+  for (const key of keys) {
+    console.log(`  ${chalk.bold(clean(key.keyId))}`);
+    console.log(`    Status:      ${getStatusColor(key.status)(clean(key.status))}`);
+    console.log(`    Fingerprint: ${clean(key.fingerprint)}`);
+    console.log(`    Created:     ${clean(key.createdAt)}`);
+    if (key.expiresAt) {
+      console.log(`    Expires:     ${clean(key.expiresAt)}`);
+    }
+  }
+  console.log('');
+  console.log(chalk.dim('  Trust rests on these fingerprints: compare them with ones the issuer publishes.'));
+}
+
+/** Fetch a manifest, mapping failures to exit codes 1 (refused URL), 7 (invalid) and 9 (network). */
+async function fetchManifest(url: string, globalOpts: GlobalOptions): Promise<KeyManifest> {
+  if (globalOpts.network === false) {
+    exitWithError('Network access is disabled (--no-network)', null, 9, globalOpts.json ?? false);
+  }
+  try {
+    return await loadManifestFromUrl(url);
+  } catch (error) {
+    if (error instanceof ManifestUrlError) {
+      exitWithError(error.message, null, 1, globalOpts.json ?? false);
+    }
+    if (error instanceof ManifestSchemaError) {
+      exitWithError('Key manifest schema validation failed', error.message, 7, globalOpts.json ?? false);
+    }
+    exitWithError(`Failed to fetch the key manifest from ${url}`, error, 9, globalOpts.json ?? false);
+  }
+}
+
 /**
- * Load manifest from specified source.
+ * Load the manifest to list: --manifest, else --url, else the per-user cache.
  */
-async function loadManifest(
+async function loadManifestToList(
   options: KeysListOptions,
   globalOpts: GlobalOptions
-): Promise<KeyManifest> {
-  const source = options.source || 'network';
-
-  // File source
-  if (source === 'file' || options.file || globalOpts.keyFile) {
-    const filePath = options.file || globalOpts.keyFile;
-    if (!filePath) {
-      exitWithError('No key file specified', null, 1, globalOpts.json);
-    }
+): Promise<{ manifest: KeyManifest; source: KeySource }> {
+  const json = globalOpts.json ?? false;
+  if (options.manifest && options.url) {
+    exitWithError('Use either --manifest or --url, not both', null, 1, json);
+  }
+  if (options.manifest) {
+    const path = resolve(options.manifest);
     try {
-      return await loadManifestFromFile(filePath);
+      return { manifest: await loadManifestFromFile(path), source: { kind: 'manifest', location: path } };
     } catch (error) {
-      exitWithError(`Failed to load key file: ${filePath}`, error, 7, globalOpts.json);
+      exitWithError(`Failed to load key manifest: ${path}`, error, 7, json);
     }
   }
-
-  // Cache source
-  if (source === 'cache') {
-    const cached = await loadManifestFromCache();
-    if (!cached) {
-      exitWithError('No cached manifest found', null, 1, globalOpts.json);
-    }
-    return cached;
+  if (options.url) {
+    return { manifest: await fetchManifest(options.url, globalOpts), source: { kind: 'url', location: options.url } };
   }
-
-  // Network source (default)
-  // Check if --no-network was passed (Commander sets network=false)
-  if (globalOpts.network === false) {
-    // Try cache as fallback
-    const cached = await loadManifestFromCache();
-    if (cached) {
-      if (!globalOpts.quiet && !globalOpts.json) {
-        console.log(chalk.dim('Using cached manifest (network disabled)'));
-      }
-      return cached;
-    }
-    exitWithError('Network disabled and no cache available', null, 9, globalOpts.json);
-  }
-
+  const cachePath = cachedManifestPath();
+  let cached: Awaited<ReturnType<typeof loadManifestFromCache>>;
   try {
-    return await loadManifestFromUrl(DEFAULT_KEY_URL);
+    cached = await loadManifestFromCache();
   } catch (error) {
-    // Distinguish schema errors (exit 7) from network errors (try cache)
-    if (error instanceof ManifestSchemaError) {
-      exitWithError('Key manifest schema validation failed', error.message, 7, globalOpts.json);
-    }
-    // Try cache as fallback for network errors
-    const cached = await loadManifestFromCache();
-    if (cached) {
-      if (!globalOpts.quiet && !globalOpts.json) {
-        console.warn(chalk.yellow('⚠️  Network fetch failed, using cache'));
-      }
-      return cached;
-    }
-    exitWithError('Failed to fetch manifest and no cache available', error, 9, globalOpts.json);
+    exitWithError(`Failed to load the cached key manifest: ${cachePath}`, error, 7, json);
   }
+  if (!cached) {
+    exitWithError(
+      'No cached key manifest: run "keys pull --url <url>" first, or pass --manifest <file>',
+      { cache: cachePath },
+      1,
+      json
+    );
+  }
+  return { manifest: cached.manifest, source: { kind: 'cache', location: cached.path } };
 }
 
 /**
@@ -151,7 +165,7 @@ export async function keysListCommand(
   globalOpts: GlobalOptions
 ): Promise<void> {
   try {
-    const manifest = await loadManifest(options, globalOpts);
+    const { manifest, source } = await loadManifestToList(options, globalOpts);
     const manifestHash = computeManifestHash(manifest);
 
     // Filter expired if not showing them
@@ -163,39 +177,28 @@ export async function keysListCommand(
         return new Date(key.expiresAt) > now;
       });
     }
-
-    const result: KeyListResult = {
-      manifestHash,
-      publishedAt: manifest.publishedAt,
-      keyCount: keys.length,
-      keys: keys.map((key) => ({
-        keyId: key.keyId,
-        status: key.status,
-        createdAt: key.createdAt,
-        expiresAt: key.expiresAt,
-      })),
-    };
+    const views = keys.map(keyView);
 
     if (globalOpts.json) {
-      console.log(toJson(result));
+      console.log(
+        toJson({
+          source: source.kind,
+          location: source.location,
+          manifestHash,
+          publishedAt: manifest.publishedAt,
+          keyCount: views.length,
+          keys: views,
+        })
+      );
     } else if (!globalOpts.quiet) {
       // Every manifest-derived value goes through clean().
       console.log(chalk.bold('Key Manifest'));
-      console.log(`  Hash: ${manifestHash.substring(0, 23)}...`);
+      console.log(`  Source:    ${clean(source.location)} (${source.kind})`);
+      console.log(`  Hash:      ${manifestHash}`);
       console.log(`  Published: ${clean(manifest.publishedAt)}`);
-      console.log(`  Keys: ${keys.length}`);
+      console.log(`  Keys:      ${views.length}`);
       console.log('');
-
-      for (const key of keys) {
-        const statusColor = getStatusColor(key.status);
-        console.log(`  ${chalk.bold(clean(key.keyId))}`);
-        console.log(`    Status: ${statusColor(clean(key.status))}`);
-        console.log(`    Created: ${clean(key.createdAt)}`);
-        if (key.expiresAt) {
-          console.log(`    Expires: ${clean(key.expiresAt)}`);
-        }
-        console.log('');
-      }
+      printKeys(views);
     }
 
     process.exit(0);
@@ -211,47 +214,42 @@ export async function keysPullCommand(
   options: KeysPullOptions,
   globalOpts: GlobalOptions
 ): Promise<void> {
-  // Check if --no-network was passed (Commander sets network=false)
-  if (globalOpts.network === false) {
-    exitWithError('Cannot pull in offline mode', null, 9, globalOpts.json ?? false);
-  }
-
+  const json = globalOpts.json ?? false;
   try {
-    const url = options.url || DEFAULT_KEY_URL;
-
-    if (!globalOpts.quiet && !globalOpts.json) {
-      console.log(chalk.dim(`Fetching from ${clean(url)}...`));
+    if (!globalOpts.quiet && !json) {
+      console.log(chalk.dim(`Fetching from ${clean(options.url)}...`));
     }
 
-    const manifest = await loadManifestFromUrl(url);
+    const manifest = await fetchManifest(options.url, globalOpts);
     const cachedPath = await cacheManifest(manifest);
     const manifestHash = computeManifestHash(manifest);
+    const views = manifest.keys.map(keyView);
 
-    const result: KeyPullResult = {
-      success: true,
-      cachedTo: cachedPath,
-      manifestHash,
-      publishedAt: manifest.publishedAt,
-      keyCount: manifest.keys.length,
-    };
-
-    if (globalOpts.json) {
-      console.log(toJson(result));
+    if (json) {
+      console.log(
+        toJson({
+          success: true,
+          url: options.url,
+          cachedTo: cachedPath,
+          manifestHash,
+          publishedAt: manifest.publishedAt,
+          keyCount: views.length,
+          keys: views,
+        })
+      );
     } else if (!globalOpts.quiet) {
       console.log(chalk.green('✓ Manifest cached successfully'));
-      console.log(`  Location: ${clean(cachedPath)}`);
-      console.log(`  Hash: ${manifestHash.substring(0, 23)}...`);
+      console.log(`  Location:  ${clean(cachedPath)}`);
+      console.log(`  Hash:      ${manifestHash}`);
       console.log(`  Published: ${clean(manifest.publishedAt)}`);
-      console.log(`  Keys: ${manifest.keys.length}`);
+      console.log(`  Keys:      ${views.length}`);
+      console.log('');
+      printKeys(views);
     }
 
     process.exit(0);
   } catch (error) {
-    // Distinguish schema errors (exit 7) from network errors (exit 9)
-    if (error instanceof ManifestSchemaError) {
-      exitWithError('Key manifest schema validation failed', error.message, 7, globalOpts.json ?? false);
-    }
-    exitWithError('Failed to pull manifest', error, 9, globalOpts.json ?? false);
+    exitWithError('Failed to pull manifest', error, 1, json);
   }
 }
 

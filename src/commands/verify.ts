@@ -10,23 +10,28 @@
  * 3a. Recompute findingsDataHash from findingsCore and compare to stored value
  * 3b. Recompute coreHash from findingsCore + lineage and compare to stored value
  * 3c. (v3) Recompute candidateLedgerHash from the embedded ledger
- * 4. Load key manifest (file, network, or cache)
+ * 4. Load the key manifest: the file named by --manifest, else the per-user cache that
+ *    `keys pull --url` writes. Never the current directory, and never the network.
  * 5. Verify Ed25519 signature
  *
  * Steps 3a + 3b close the gap where a tampered findingsCore embedded in
  * the certificate could pass root-hash + signature verification because the
  * stored hash values were never independently rederived from the data.
  *
+ * Every run that reaches the key reports where the manifest came from and the signing
+ * key's fingerprint, so the user can compare it with a fingerprint the issuer publishes.
+ *
  * Exit Codes:
  * - 0: Success
  * - 1: Generic error
  * - 2: Schema validation failed
  * - 3: Signature/hash verification failed (incl. findingsDataHash/coreHash mismatch)
- * - 7: Key manifest schema error
- * - 9: Network error
+ * - 7: Key manifest unreadable or invalid (including a --manifest file that does not exist)
+ * - 9: No key manifest: no --manifest, and nothing in the per-user cache
  */
 
 import { readFile } from 'fs/promises';
+import { resolve } from 'path';
 import chalk from 'chalk';
 import {
   validateCertificateStructure,
@@ -42,12 +47,13 @@ import { checkCoherence } from '../lib/coherence.js';
 import { clean, printFailure, toJson } from '../lib/output.js';
 import {
   loadManifestFromFile,
-  loadManifestFromUrl,
   loadManifestFromCache,
+  cachedManifestPath,
   getKeyById,
-  DEFAULT_KEY_URL,
-  ManifestSchemaError,
+  publicKeyFingerprint,
   type KeyManifest,
+  type KeySource,
+  type PublicKeyEntry,
 } from '../lib/manifest.js';
 
 export interface VerifyOptions {
@@ -55,6 +61,8 @@ export interface VerifyOptions {
   strict?: boolean;
   /** Path to the source document for offline coherence re-derivation (v3 only). */
   checkCoherence?: string;
+  /** Key manifest file to trust (else the per-user cache). */
+  manifest?: string;
 }
 
 export interface GlobalOptions {
@@ -62,19 +70,47 @@ export interface GlobalOptions {
   quiet?: boolean;
   /** Commander sets this to false when --no-network is passed */
   network?: boolean;
-  keyFile?: string;
+}
+
+/** The signing key as reported in every result that reaches it. */
+interface KeyReport {
+  source: KeySource['kind'];
+  path: string;
+  keyId: string;
+  fingerprint: string;
+  status: string;
 }
 
 interface VerifyResult {
   valid: boolean;
   analysisId: string;
   coreHash: string;
-  publicKeyId: string;
-  keyStatus: string;
   issuedAt: string;
+  key: KeyReport;
   warnings?: string[];
   /** true when --check-coherence ran and passed (v3 review-record coherence). */
   coherenceChecked?: boolean;
+}
+
+function keyReport(source: KeySource, key: PublicKeyEntry): KeyReport {
+  return {
+    source: source.kind,
+    path: source.location,
+    keyId: key.keyId,
+    fingerprint: publicKeyFingerprint(key.publicKeyBase64),
+    status: key.status,
+  };
+}
+
+/** Human lines naming the manifest and the signing key, every value cleaned. */
+function keyLines(report: KeyReport): string[] {
+  const from = report.source === 'manifest' ? '--manifest' : 'per-user cache, written by keys pull';
+  return [
+    `  Keys from:   ${clean(report.path)} (${from})`,
+    `  Signing key: ${clean(report.keyId)} (${clean(report.status)})`,
+    `  Fingerprint: ${clean(report.fingerprint)}`,
+    chalk.dim('  Trust rests on this fingerprint: compare it with one the issuer publishes.'),
+  ];
 }
 
 /**
@@ -91,52 +127,36 @@ function exitWithError(
 }
 
 /**
- * Load key manifest from available sources.
+ * Load the key manifest: the file named by --manifest, else the per-user cache. Nothing is
+ * read from the current directory and nothing is fetched.
  */
-async function loadKeyManifest(globalOpts: GlobalOptions): Promise<KeyManifest> {
-  // 1. Try local file if specified
-  if (globalOpts.keyFile) {
+async function loadKeyManifest(
+  options: VerifyOptions,
+  globalOpts: GlobalOptions
+): Promise<{ manifest: KeyManifest; source: KeySource }> {
+  if (options.manifest) {
+    const path = resolve(options.manifest);
     try {
-      return await loadManifestFromFile(globalOpts.keyFile);
+      return { manifest: await loadManifestFromFile(path), source: { kind: 'manifest', location: path } };
     } catch (error) {
-      exitWithError(
-        `Failed to load key file: ${globalOpts.keyFile}`,
-        error,
-        7,
-        globalOpts.json
-      );
+      exitWithError(`Failed to load key manifest: ${path}`, error, 7, globalOpts.json);
     }
   }
 
-  // 2. Try network (unless disabled via --no-network which sets network=false)
-  if (globalOpts.network !== false) {
-    try {
-      return await loadManifestFromUrl(DEFAULT_KEY_URL);
-    } catch (error) {
-      // Distinguish schema errors (exit 7) from network errors (continue to cache)
-      if (error instanceof ManifestSchemaError) {
-        exitWithError('Key manifest schema validation failed', error.message, 7, globalOpts.json);
-      }
-      // Log warning and fall through to cache for network errors
-      if (!globalOpts.quiet) {
-        console.warn(chalk.yellow(`⚠️  Network fetch failed, trying cache...`));
-      }
-    }
+  const cachePath = cachedManifestPath();
+  let cached: Awaited<ReturnType<typeof loadManifestFromCache>>;
+  try {
+    cached = await loadManifestFromCache();
+  } catch (error) {
+    exitWithError(`Failed to load the cached key manifest: ${cachePath}`, error, 7, globalOpts.json);
   }
-
-  // 3. Try cache
-  const cached = await loadManifestFromCache();
   if (cached) {
-    if (!globalOpts.quiet && !globalOpts.json) {
-      console.log(chalk.dim('Using cached key manifest'));
-    }
-    return cached;
+    return { manifest: cached.manifest, source: { kind: 'cache', location: cached.path } };
   }
 
-  // 4. No source available
   exitWithError(
-    'No key source available (offline mode without key file or cache)',
-    null,
+    'No key manifest: pass --manifest <file>, or run "keys pull --url <url>" to fill the per-user cache',
+    { cache: cachePath },
     9,
     globalOpts.json
   );
@@ -266,7 +286,7 @@ export async function verifyCommand(
     }
 
     // 4. Load key manifest
-    const manifest = await loadKeyManifest(globalOpts);
+    const { manifest, source } = await loadKeyManifest(options, globalOpts);
 
     // 5. Get public key
     const keyId = certificate.verification.signature.publicKeyId;
@@ -275,11 +295,12 @@ export async function verifyCommand(
     if (!key) {
       exitWithError(
         `Public key ${keyId} not found in manifest`,
-        { availableKeys: manifest.keys.map((k) => k.keyId) },
+        { keysFrom: source.location, availableKeys: manifest.keys.map((k) => k.keyId) },
         3,
         globalOpts.json
       );
     }
+    const report = keyReport(source, key);
 
     // 6. Check key status
     if (key.status === 'revoked') {
@@ -309,7 +330,7 @@ export async function verifyCommand(
     );
 
     if (!signatureValid) {
-      exitWithError('Signature verification failed', null, 3, globalOpts.json);
+      exitWithError('Signature verification failed', { key: report }, 3, globalOpts.json);
     }
 
     // 7b. (--check-coherence, v3 only) Offline document↔certificate coherence. The cert is
@@ -363,9 +384,8 @@ export async function verifyCommand(
       valid: true,
       analysisId: certificate.analysisId,
       coreHash: certificate.hashes.coreHash,
-      publicKeyId: keyId,
-      keyStatus: key.status,
       issuedAt: certificate.issuedAt,
+      key: report,
     };
 
     if (warnings.length > 0) {
@@ -394,10 +414,10 @@ export async function verifyCommand(
           chalk.dim('(the LLM was not rerun — see docs/certificates.md)')
       );
       console.log('');
+      for (const line of keyLines(report)) console.log(line);
+      console.log('');
       console.log(`  Analysis ID: ${clean(certificate.analysisId)}`);
       console.log(`  Core Hash:   ${clean(certificate.hashes.coreHash.substring(0, 23))}...`);
-      console.log(`  Signed with: ${clean(keyId)}`);
-      console.log(`  Key Status:  ${clean(key.status)}`);
       console.log(`  Issued at:   ${clean(certificate.issuedAt)}`);
       console.log('');
       console.log(chalk.dim('  FindingsCore:'));

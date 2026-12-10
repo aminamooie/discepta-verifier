@@ -8,8 +8,7 @@
  * - Schema validation failures (exit 2)
  * - Root hash mismatch (exit 3)
  * - Signature failures (exit 3)
- * - Revoked key handling (strict vs non-strict)
- * - Offline mode (--no-network flag)
+ * - Revoked keys are still found by ID (the verify command decides what to do with them)
  * - Tampering regression
  */
 

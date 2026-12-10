@@ -50,7 +50,7 @@ function writeCert(name: string, tamper?: (cert: AnalysisCertificateV3) => void)
 }
 
 function verify(certPath: string, ...extra: string[]) {
-  const result = runCli(['verify', certPath, '--no-network', '--key-file', manifestPath, '--json', ...extra]);
+  const result = runCli(['verify', certPath, '--manifest', manifestPath, '--json', ...extra]);
   return { status: result.status, json: JSON.parse(result.stdout) };
 }
 

@@ -91,7 +91,7 @@ describe('built CLI: hostile strings', () => {
   }
 
   it('verify (human): passes, and prints the hostile ID escaped, never raw', () => {
-    const { status, stdout, stderr } = runCli(['verify', hostileV1(), '--key-file', manifestPath, '--no-network']);
+    const { status, stdout, stderr } = runCli(['verify', hostileV1(), '--manifest', manifestPath]);
     expect(status).toBe(0);
     expect(stdout).not.toMatch(RAW_UNSAFE);
     expect(stderr).not.toMatch(RAW_UNSAFE);
@@ -99,7 +99,7 @@ describe('built CLI: hostile strings', () => {
   });
 
   it('verify --json: stays JSON and carries the exact original value', () => {
-    const { status, stdout } = runCli(['verify', hostileV1(), '--key-file', manifestPath, '--no-network', '--json']);
+    const { status, stdout } = runCli(['verify', hostileV1(), '--manifest', manifestPath, '--json']);
     expect(status).toBe(0);
     expect(stdout).not.toMatch(RAW_UNSAFE);
     expect(JSON.stringify(JSON.parse(stdout))).toContain(JSON.stringify(HOSTILE));
@@ -109,7 +109,7 @@ describe('built CLI: hostile strings', () => {
     const cert = seal(v1Cert(), key);
     cert.verification.signature.publicKeyId = HOSTILE;
     const certPath = writeJson(dir, 'hostile-key-id.json', cert);
-    const { status, stderr } = runCli(['verify', certPath, '--key-file', manifestPath, '--no-network']);
+    const { status, stderr } = runCli(['verify', certPath, '--manifest', manifestPath]);
     expect(status).toBe(3);
     expect(stderr).toContain('not found in manifest');
     expect(stderr).toContain('\\x1b[2J');
@@ -121,7 +121,7 @@ describe('built CLI: hostile strings', () => {
     manifest.keys[0].status = HOSTILE;
     const badManifest = writeJson(dir, 'hostile-manifest.json', manifest);
     const certPath = writeJson(dir, 'plain-v1.json', seal(v1Cert(), key));
-    const { status, stderr } = runCli(['verify', certPath, '--key-file', badManifest, '--no-network']);
+    const { status, stderr } = runCli(['verify', certPath, '--manifest', badManifest]);
     expect(status).toBe(7);
     expect(stderr).toContain('\\x1b[2J');
     expect(stderr).not.toMatch(RAW_UNSAFE);
@@ -141,7 +141,7 @@ describe('built CLI: hostile strings', () => {
   it('keys list: a hostile key ID in a manifest is escaped', () => {
     const hostileKey = { ...makeKey(), keyId: HOSTILE };
     const path = writeJson(dir, 'hostile-key-manifest.json', manifestFor([{ key: hostileKey }]));
-    const { status, stdout } = runCli(['keys', 'list', '--source', 'file', '--file', path]);
+    const { status, stdout } = runCli(['keys', 'list', '--manifest', path]);
     expect(status).toBe(0);
     expect(stdout).toContain('id\\x1b[2J');
     expect(stdout).not.toMatch(RAW_UNSAFE);

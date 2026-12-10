@@ -18,24 +18,26 @@
  * Commands:
  *   verify <certificate>      Verify a certificate's signature and hashes
  *   diff <from> <to>          Compare two certificates for drift
- *   keys list                 List public keys from manifest
- *   keys pull                 Fetch and cache latest key manifest
+ *   keys list                 List public keys from a manifest, with fingerprints
+ *   keys pull --url <url>     Fetch a key manifest into the per-user cache
  *   reproduce <certificate>   [stub] Pipeline reproducibility — not available
+ *
+ * Keys come from `verify --manifest <file>` or from the per-user cache that only
+ * `keys pull --url` writes; never from the current directory.
  *
  * Global Options:
  *   --json                    Output in JSON format
  *   --quiet                   Suppress non-essential output
- *   --no-network              Offline mode (use cached keys only)
- *   --key-file <path>         Use specific key manifest file
+ *   --no-network              Refuse network access (keys pull, keys list --url)
  *
  * Exit Codes:
  *   0 - Success
- *   1 - Generic error
+ *   1 - Generic or usage error
  *   2 - Schema validation failed (or "reproduce", which is not available)
  *   3 - Signature/hash verification failed
  *   5 - Structural drift detected
- *   7 - Key manifest schema error
- *   9 - Network error
+ *   7 - Key manifest unreadable or invalid
+ *   9 - No key manifest available, or a network error
  */
 
 import { readFileSync } from 'node:fs';
@@ -73,8 +75,7 @@ program
   .version(version)
   .option('--json', 'Output in JSON format')
   .option('--quiet', 'Suppress non-essential output')
-  .option('--no-network', 'Offline mode (use cached keys only)')
-  .option('--key-file <path>', 'Use specific key manifest file');
+  .option('--no-network', 'Refuse network access (keys pull, keys list --url); verify never uses the network');
 
 // ============================================================================
 // verify
@@ -88,21 +89,31 @@ program
     'checked here.'
   )
   .argument('<certificate>', 'Path to certificate JSON file')
+  .option(
+    '--manifest <file>',
+    'Key manifest to trust (default: the per-user cache written by "keys pull --url")'
+  )
   .option('--strict', 'Fail on revoked keys (exit code 3)')
   .option(
     '--check-coherence <doc>',
     'Re-extract canonical text from <doc> and verify v3 review-record coherence ' +
       '(text-passthrough-v1 sources only)'
   )
-  .action(async (certificate: string, options: { strict?: boolean; checkCoherence?: string }) => {
-    const globalOpts = program.opts() as GlobalOptions;
-    const verifyOpts: VerifyOptions = {
-      cert: certificate,
-      strict: options.strict,
-      checkCoherence: options.checkCoherence,
-    };
-    await verifyCommand(verifyOpts, globalOpts);
-  });
+  .action(
+    async (
+      certificate: string,
+      options: { manifest?: string; strict?: boolean; checkCoherence?: string }
+    ) => {
+      const globalOpts = program.opts() as GlobalOptions;
+      const verifyOpts: VerifyOptions = {
+        cert: certificate,
+        manifest: options.manifest,
+        strict: options.strict,
+        checkCoherence: options.checkCoherence,
+      };
+      await verifyCommand(verifyOpts, globalOpts);
+    }
+  );
 
 // ============================================================================
 // diff
@@ -134,15 +145,15 @@ const keysCommand = program
 
 keysCommand
   .command('list')
-  .description('List public keys from manifest')
-  .option('--source <source>', 'Source: network, cache, or file', 'network')
-  .option('--file <path>', 'Manifest file path (when source=file)')
+  .description('List the keys in the per-user cache, a manifest file or a URL, with fingerprints')
+  .option('--manifest <file>', 'Show this manifest file instead of the per-user cache')
+  .option('--url <url>', 'Show the manifest at this URL instead (https; nothing is cached)')
   .option('--show-expired', 'Include expired keys')
-  .action(async (options: { source?: string; file?: string; showExpired?: boolean }) => {
+  .action(async (options: { manifest?: string; url?: string; showExpired?: boolean }) => {
     const globalOpts = program.opts() as GlobalOptions;
     const listOpts: KeysListOptions = {
-      source: options.source as 'network' | 'cache' | 'file' | undefined,
-      file: options.file,
+      manifest: options.manifest,
+      url: options.url,
       showExpired: options.showExpired,
     };
     await keysListCommand(listOpts, globalOpts);
@@ -150,9 +161,9 @@ keysCommand
 
 keysCommand
   .command('pull')
-  .description('Fetch and cache latest key manifest')
-  .option('--url <url>', 'Override manifest URL')
-  .action(async (options: { url?: string }) => {
+  .description('Fetch a key manifest and cache it for verify (there is no default URL)')
+  .requiredOption('--url <url>', 'Manifest URL (https; plain http only for localhost)')
+  .action(async (options: { url: string }) => {
     const globalOpts = program.opts() as GlobalOptions;
     const pullOpts: KeysPullOptions = {
       url: options.url,

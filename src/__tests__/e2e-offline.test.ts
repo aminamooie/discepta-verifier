@@ -5,9 +5,8 @@
  * where the key manifest is loaded from a local file.
  *
  * Tests cover:
- * - Offline verification with local key file
- * - Cache behavior (loadManifestFromCache)
- * - Fallback when no key source available
+ * - Offline verification with a local key manifest file
+ * - A manifest that does not contain the signing key
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -149,7 +148,7 @@ describe('CLI Offline Verification (Real File I/O)', () => {
     const certPath = join(TEST_DIR, 'offline-cert.json');
     await writeFile(certPath, JSON.stringify(cert, null, 2));
 
-    // 2. Write manifest to local file (simulating --key-file flag)
+    // 2. Write manifest to local file (simulating --manifest)
     const manifest = createManifest(keyPair);
     const keyPath = join(TEST_DIR, 'offline-keys.json');
     await writeFile(keyPath, JSON.stringify(manifest, null, 2));
