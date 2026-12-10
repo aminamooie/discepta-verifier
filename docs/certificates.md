@@ -108,25 +108,64 @@ warning.
 | Field | v1 | v2 | v3 |
 | --- | --- | --- | --- |
 | `schemaVersion` | yes | yes | yes |
-| `findingsCore`, through `findingsDataHash` and `coreHash` | yes | yes | yes |
+| `hashes.certificateRootHash` (the signed value itself) | yes | yes | yes |
+| `findingsCore`, all of it, through `findingsDataHash` and `coreHash` | yes | yes | yes |
 | `hashes.coreHash` | yes | yes | yes |
 | `hashes.findingsDataHash` | through `coreHash` | through `coreHash` | yes |
 | `lineage.engineVersion`, `promptSetVersion`, `coreSchemaVersion` | yes | yes | yes |
-| `lineage.sourceLineage` (`sourceAnalysisId`, `sourceCoreHash`) | no | yes | yes, when present |
+| `lineage.sourceLineage` (`sourceAnalysisId`, `sourceCoreHash`) | no | yes | yes; when absent, bound as empty |
 | `claimLevel` | n/a | n/a | yes |
-| `issuedAt`, `analysisId` | no | no | yes |
-| `document.documentHash`, `document.byteSize` | no | no | yes |
+| `issuedAt`, `analysisId` | **no** | **no** | yes |
+| `document.documentHash`, `document.byteSize` | **no** | **no** | yes |
 | `document.canonicalTextHash`, `document.textExtractorVersion` | n/a | n/a | yes |
 | `lineage.promptSetHash` | no | no | yes |
 | `lineage.contractVersion`, `compilerVersion`, `normalizerVersion` | n/a | n/a | yes |
-| `hashes.candidateLedgerHash`, and the embedded ledger through it | n/a | n/a | yes |
-| `hashes.candidateLedgerFileHash`, `candidateLedgerByteSize`, `reproducibilityProfileHash`, `reviewerAttestationHash` | n/a | n/a | yes, when present; the files they name are not part of the certificate and are not checked |
-| `document.documentId`, `filename`, `contentType`, `ingestedAt` | no | no | no |
+| `hashes.candidateLedgerHash`, and through it 15 fields of each embedded ledger row, as a set (not the row order) | n/a | n/a | yes |
+| `hashes.candidateLedgerFileHash`, `candidateLedgerByteSize`, `reproducibilityProfileHash`, `reviewerAttestationHash` | n/a | n/a | yes; the files they name are not part of the certificate and are not checked |
+| `document.documentId`, `filename`, `contentType`, `ingestedAt` | **no** | **no** | no |
 | `lineage.manifestHash` | no | no | no |
 | Ledger row fields other than the 15 hashed ones | n/a | n/a | no |
+| Any other field, anywhere, including fields this verifier does not know | no | no | no |
 
-`verification.signature.publicKeyId` is not in the root. It only picks the key;
-pointing it at a different key makes the signature check fail.
+v1 and v2 sign only the method and the findings: the schema version, the core
+hash (and through it the findings and their hash), the engine, prompt-set and
+core-schema versions, and in v2 the source lineage. Their `analysisId`,
+`issuedAt` and every `document` field could have been changed after signing.
+
+v3 binds, beyond that: `claimLevel`, `issuedAt`, `analysisId`,
+`document.documentHash`, `document.byteSize`, `document.canonicalTextHash`,
+`document.textExtractorVersion`, `hashes.findingsDataHash` (directly, as well
+as through `coreHash`), `hashes.candidateLedgerHash` and through it 15 fields
+of every embedded ledger row, `hashes.candidateLedgerFileHash`,
+`hashes.candidateLedgerByteSize`, `hashes.reproducibilityProfileHash`,
+`hashes.reviewerAttestationHash`, `lineage.promptSetHash`,
+`lineage.contractVersion`, `lineage.compilerVersion` and
+`lineage.normalizerVersion`. Its source lineage is optional; when it is
+absent, the root binds two empty values in its place.
+
+The root binds each value as text. A number and the same digits as a string
+give the same root (`4096` and `"4096"`), as do an absent value, `null` and an
+empty string. An object or array at a signed position is not bound by its
+content, so the verifier labels it not covered.
+
+The signature block, `verification.signature` (`algorithm`, `publicKeyId`,
+`signatureB64`), is not in the root. `publicKeyId` only picks the key;
+pointing it at a different key makes the signature check fail. The output
+reports the block with the signing key rather than as certificate content.
+
+### How the output labels fields
+
+Every successful run lists each field of the certificate under one of two
+headings: "Covered by the signature" and "Not covered by the signature (could
+have been changed after signing)". `findingsCore` and the v3 ledger appear as
+single entries. `--json` output carries the same as `coveredBySignature`
+(`fields`, a map from dotted path to value, and `structures`) and
+`notCoveredBySignature` (a map from dotted path to value). A key that is not a
+plain identifier is quoted as JSON in its path, so a top-level key named
+`hashes.coreHash` shows as `["hashes.coreHash"]`, never as the signed
+`hashes.coreHash`. For v1 and v2, the output also warns that the key-validity
+check compared the key's dates with an `issuedAt` the signature does not
+cover.
 
 ### Where the keys come from
 

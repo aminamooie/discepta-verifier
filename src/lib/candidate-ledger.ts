@@ -35,6 +35,29 @@ export interface CandidateLedgerRow {
   normalizer_version: string;
 }
 
+/**
+ * The 15 fields the hash covers, for reporting which row fields the signature covers.
+ * `src/__tests__/coverage.test.ts` checks this list against the hash itself: changing any
+ * listed field changes the hash, and adding any other field does not.
+ */
+export const LEDGER_HASHED_FIELDS: readonly string[] = [
+  'step_id',
+  'ordinal_in_step',
+  'local_id',
+  'raw_candidate_json',
+  'contract_status',
+  'rejection_reason',
+  'taxonomy_code',
+  'evidence_quote_hash',
+  'resolved_span',
+  'accepted_finding_id',
+  'repair_attempted',
+  'repair_succeeded',
+  'contract_version',
+  'compiler_version',
+  'normalizer_version',
+];
+
 /** Pick EXACTLY the 15 fields, dropping id/created_at/analysis_id and any extra. */
 function projectLedgerRow(row: CandidateLedgerRow): CandidateLedgerRow {
   return {

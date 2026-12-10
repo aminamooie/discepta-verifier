@@ -47,6 +47,7 @@ import { verifySignature } from '../lib/crypto.js';
 import { computeFindingsDataHash, computeCoreHash } from '../lib/hash.js';
 import { computeCandidateLedgerHash } from '../lib/candidate-ledger.js';
 import { checkCoherence } from '../lib/coherence.js';
+import { describeCoverage, entriesToObject, type Coverage } from '../lib/coverage.js';
 import { checkKeyValidity } from '../lib/key-validity.js';
 import { clean, printFailure, toJson } from '../lib/output.js';
 import {
@@ -93,9 +94,14 @@ interface VerifyResult {
   valid: boolean;
   /** 'verified_with_revoked_key' only with --allow-revoked: never an unqualified pass. */
   verdict: 'verified' | 'verified_with_revoked_key';
-  analysisId: string;
-  coreHash: string;
-  issuedAt: string;
+  schemaVersion: string;
+  /** Fields the root binds (dotted paths), and structures bound through recomputed hashes. */
+  coveredBySignature: {
+    fields: Record<string, unknown>;
+    structures: Coverage['coveredStructures'];
+  };
+  /** Everything else, which could have been changed after signing (dotted paths). */
+  notCoveredBySignature: Record<string, unknown>;
   key: KeyReport;
   warnings?: string[];
   /** true when --check-coherence ran and passed (v3 review-record coherence). */
@@ -126,6 +132,56 @@ function keyLines(report: KeyReport): string[] {
     `  Fingerprint: ${clean(report.fingerprint)}`,
     chalk.dim('  Trust rests on this fingerprint: compare it with one the issuer publishes.'),
   ];
+}
+
+const MAX_LISTED = 100;
+const MAX_VALUE_CHARS = 200;
+
+function displayValue(value: unknown): string {
+  const text = typeof value === 'string' ? (value === '' ? '""' : value) : JSON.stringify(value) ?? String(value);
+  return text.length > MAX_VALUE_CHARS
+    ? `${text.slice(0, MAX_VALUE_CHARS)}... (${text.length} characters)`
+    : text;
+}
+
+/** Human lines for what the signature covers and what it does not, every value cleaned. */
+function coverageLines(coverage: Coverage, certificate: AnyAnalysisCertificate): string[] {
+  const findings = certificate.findingsCore;
+  const covered: Array<[string, string]> = coverage.covered.map((e) => [clean(e.path), clean(displayValue(e.value))]);
+  if (coverage.coveredStructures.includes('findingsCore')) {
+    covered.push([
+      'findingsCore',
+      `all of it (claims ${findings.claims.length}, assumptions ${findings.assumptions.length}, ` +
+        `contradictions ${findings.contradictions.length}, questions ${findings.questions.length}; ` +
+        `risk score ${clean(findings.metrics.riskScore)})`,
+    ]);
+  }
+  if (coverage.coveredStructures.includes('candidateLedger')) {
+    const rows = (certificate as AnalysisCertificateV3).candidateLedger.length;
+    covered.push(['candidateLedger', `15 fields of each of its ${rows} rows, as a set (row order is not covered)`]);
+  }
+  const notCovered: Array<[string, string]> = coverage.notCovered
+    .slice(0, MAX_LISTED)
+    .map((e) => [clean(e.path), clean(displayValue(e.value))]);
+  const width = Math.min(36, Math.max(0, ...[...covered, ...notCovered].map(([path]) => path.length)));
+  const line = ([path, value]: [string, string]) => `    ${path.padEnd(width)}  ${value}`;
+
+  const lines = ['  Covered by the signature:', ...covered.map(line), ''];
+  lines.push(chalk.yellow('  Not covered by the signature (could have been changed after signing):'));
+  if (certificate.schemaVersion !== CERTIFICATE_SCHEMA_VERSION_V3) {
+    lines.push(
+      chalk.dim(
+        '    (v1 and v2 sign only the findings, the method versions and, in v2, the source lineage; ' +
+          'v3 also signs analysisId, issuedAt and the document hashes)'
+      )
+    );
+  }
+  if (notCovered.length === 0) lines.push('    (nothing)');
+  lines.push(...notCovered.map(line));
+  if (coverage.notCovered.length > MAX_LISTED) {
+    lines.push(`    ... and ${coverage.notCovered.length - MAX_LISTED} more (see --json)`);
+  }
+  return lines;
 }
 
 /**
@@ -401,12 +457,18 @@ export async function verifyCommand(
     }
 
     // 8. Output results
+    // Every certificate value appears under one of two labels: covered by the signature,
+    // or not covered (and so could have been changed after signing).
+    const coverage = describeCoverage(certificate as unknown as Record<string, unknown>);
     const result: VerifyResult = {
       valid: true,
       verdict: validity.revoked ? 'verified_with_revoked_key' : 'verified',
-      analysisId: certificate.analysisId,
-      coreHash: certificate.hashes.coreHash,
-      issuedAt: certificate.issuedAt,
+      schemaVersion: certificate.schemaVersion,
+      coveredBySignature: {
+        fields: entriesToObject(coverage.covered),
+        structures: coverage.coveredStructures,
+      },
+      notCoveredBySignature: entriesToObject(coverage.notCovered),
       key: report,
     };
 
@@ -445,16 +507,7 @@ export async function verifyCommand(
       console.log('');
       for (const line of keyLines(report)) console.log(line);
       console.log('');
-      console.log(`  Analysis ID: ${clean(certificate.analysisId)}`);
-      console.log(`  Core Hash:   ${clean(certificate.hashes.coreHash.substring(0, 23))}...`);
-      console.log(`  Issued at:   ${clean(certificate.issuedAt)}`);
-      console.log('');
-      console.log(chalk.dim('  FindingsCore:'));
-      console.log(`    Claims: ${certificate.findingsCore.claims.length}`);
-      console.log(`    Assumptions: ${certificate.findingsCore.assumptions.length}`);
-      console.log(`    Contradictions: ${certificate.findingsCore.contradictions.length}`);
-      console.log(`    Questions: ${certificate.findingsCore.questions.length}`);
-      console.log(`    Risk Score: ${clean(certificate.findingsCore.metrics.riskScore)}`);
+      for (const line of coverageLines(coverage, certificate)) console.log(line);
       if (warnings.length > 0) {
         console.log('');
         for (const warning of warnings) console.log(chalk.yellow(`  ! ${clean(warning)}`));
