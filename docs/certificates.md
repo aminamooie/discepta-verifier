@@ -47,8 +47,9 @@ its issuer claims: `review_record` or `pipeline_reproducible` (see
    64 lowercase hex digits), finding IDs (`C-001`, `A-001`, `X-001`,
    `Q-001`), the v2 source lineage, for v3 the claim level, the lineage
    versions and the shape of every ledger row, that no two ledger rows share
-   a `step_id` and `ordinal_in_step`, and the type of every value the root
-   hash binds (see [Root values](#root-values)).
+   a `step_id` and `ordinal_in_step`, the type of every value the root hash
+   binds (see [Root values](#root-values)), and that no key in the hashed data
+   is named `__proto__` (see [Recipes](#recipes)).
 3. Rebuild the root hash from the certificate's own fields and compare it with
    `hashes.certificateRootHash` (exit 3).
 4. Recompute `findingsDataHash` from `findingsCore` (exit 3).
@@ -373,19 +374,23 @@ For anyone writing a second implementation.
 
 - `contentHash(s)` is `"sha256:"` followed by the lowercase hex SHA-256 of the
   UTF-8 bytes of `s`.
-- Canonical JSON sorts object keys by UTF-16 code unit at every level (the
-  default order of JavaScript's `Array.prototype.sort`), keeps array order and
-  adds no whitespace; each key and each string, number, boolean or `null` is
-  written as `JSON.stringify` writes it. This is not the same as
-  `JSON.stringify` of a copy with sorted keys: JavaScript objects list
-  integer-like keys first, in numeric order, so the canonical JSON of
-  `{"2":0,"10":1}` is `{"10":1,"2":0}`, while that `JSON.stringify` gives
-  `{"2":0,"10":1}`. A key named `__proto__` is kept like any other key.
-  The issuer's own code at commit 5e295dc4 hashes `JSON.stringify` of a
-  sorted copy, so for an object with integer-like keys, or with a key named
-  `__proto__`, the two differ, and a certificate whose hashed data holds such
-  an object would fail here with a hash mismatch. This difference is known and
-  not yet resolved.
+- Canonical JSON writes every object, at any depth, this way: sort its keys
+  by UTF-16 code unit; then write the array-index keys first, in ascending
+  numeric order, then the other keys in that sorted order. An array-index key
+  is the canonical decimal form of an integer from 0 to 4294967294: `"0"`,
+  `"2"` and `"10"` are array-index keys, while `"01"`, `"-1"`, `"1.5"` and
+  `"4294967295"` are not. Arrays keep their order, nothing adds whitespace,
+  and each key and each string, number, boolean or `null` is written as
+  `JSON.stringify` writes it. So `{"b":1,"10":2,"a":3,"2":4}` is written
+  `{"2":4,"10":2,"a":3,"b":1}`. In JavaScript this is `JSON.stringify` of a
+  recursively sorted copy, an object rebuilt with its keys inserted in sorted
+  order, which is how the issuer computes it at commit 5e295dc4.
+- A key named `__proto__` in the hashed data (anywhere in `findingsCore`, and
+  in v3 anywhere in `candidateLedger`) makes `verify` and `diff` refuse the
+  certificate (exit 2). Rebuilding an object with that key runs JavaScript's
+  prototype setter, so the issuer's hash skips the key, and the data under it
+  would not be covered by the signature. Elsewhere in the file such a key is
+  kept as data and listed as not covered by the signature.
 - `findingsDataHash` = `contentHash(canonical(findingsCore))`.
 - `coreHash` = `contentHash(canonical({ engineVersion, findingsDataHash, metrics, promptSetVersion }))`,
   where `metrics` is `findingsCore.metrics`.

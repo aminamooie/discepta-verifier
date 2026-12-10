@@ -5,7 +5,7 @@
  * Includes finding ID validation.
  */
 
-import { sha256Hex } from './hash.js';
+import { PROTO_KEY, sha256Hex } from './hash.js';
 
 // ============================================================================
 // Constants
@@ -731,8 +731,48 @@ export function rootComponentErrors(c: Record<string, unknown>): string[] {
   return errors;
 }
 
+/** `.key` for a plain identifier, else `["key"]`, so a path can never be misread. */
+function pathSegment(key: string): string {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? `.${key}` : `[${JSON.stringify(key)}]`;
+}
+
+/**
+ * Reject a key named "__proto__" anywhere in the hashed data: findingsCore, and in v3 the
+ * candidateLedger. The issuer's canonical JSON rebuilds every object with its keys in sorted
+ * order, and assigning "__proto__" to a plain object runs JavaScript's prototype setter, so
+ * that key, and the data under it, never reach the hash. The file would show data the
+ * signature does not cover, which is another way a certificate could be read two ways. This
+ * runs before anything is hashed. Outside the hashed data such a key is kept as data and
+ * listed as not covered by the signature. The message names where the key is, not its data.
+ */
+export function hashedProtoKeyErrors(c: Record<string, unknown>): string[] {
+  const hashed: Array<[string, unknown]> = [['findingsCore', c.findingsCore]];
+  if (c.schemaVersion === CERTIFICATE_SCHEMA_VERSION_V3) hashed.push(['candidateLedger', c.candidateLedger]);
+  const errors: string[] = [];
+  const visit = (value: unknown, path: string): void => {
+    if (Array.isArray(value)) {
+      value.forEach((item, i) => visit(item, `${path}[${i}]`));
+      return;
+    }
+    if (value === null || typeof value !== 'object') return;
+    for (const key of Object.keys(value)) {
+      if (key === PROTO_KEY) {
+        errors.push(
+          `${path} has a key named "__proto__": the issuer's hash skips that key, so the data ` +
+            'under it would not be covered by the signature'
+        );
+        continue;
+      }
+      visit((value as Record<string, unknown>)[key], path + pathSegment(key));
+    }
+  };
+  for (const [name, value] of hashed) visit(value, name);
+  return errors;
+}
+
+/** Add the checks for data that could be read two ways: root values and hashed keys. */
 function withRootComponentChecks(c: Record<string, unknown>, result: ValidationResult): ValidationResult {
-  const errors = [...result.errors, ...rootComponentErrors(c)];
+  const errors = [...result.errors, ...rootComponentErrors(c), ...hashedProtoKeyErrors(c)];
   return { valid: errors.length === 0, errors };
 }
 

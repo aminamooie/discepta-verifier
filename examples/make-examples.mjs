@@ -42,15 +42,23 @@ const REVOKED_AT = '2026-12-10T12:00:00.000Z';
 const sha256Hex = (data) => createHash('sha256').update(data).digest('hex');
 const contentHash = (text) => 'sha256:' + sha256Hex(Buffer.from(text, 'utf8'));
 
-/** Canonical JSON: keys sorted by UTF-16 code unit at every level, arrays in order, no spaces. */
-function canonical(value) {
-  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
-  if (value !== null && typeof value === 'object') {
-    const keys = Object.keys(value).sort();
-    return '{' + keys.map((k) => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}';
+/**
+ * Canonical JSON: JSON.stringify of a copy in which every object is rebuilt with its keys
+ * inserted in sorted order (UTF-16 code units). JavaScript writes array-index keys first, in
+ * numeric order, then the rest in sorted order. The examples hold no array-index keys and no
+ * "__proto__" key.
+ */
+function sortedCopy(value) {
+  if (Array.isArray(value)) return value.map(sortedCopy);
+  if (value === null || typeof value !== 'object') return value;
+  const sorted = {};
+  for (const key of Object.keys(value).sort()) {
+    if (key === '__proto__') throw new Error('A "__proto__" key cannot be hashed');
+    sorted[key] = sortedCopy(value[key]);
   }
-  return JSON.stringify(value);
+  return sorted;
 }
+const canonical = (value) => JSON.stringify(sortedCopy(value));
 
 const LEDGER_FIELDS = [
   'step_id',

@@ -37,21 +37,32 @@ function section(text: string, heading: string): string {
 }
 
 describe('canonical JSON (recipes)', () => {
-  it('the documented example is what the code writes, and JSON.stringify of a sorted copy is not', () => {
+  it("states the issuer's rule exactly, and its example is what the code writes", () => {
     expect(flat(DOCS)).toContain(
-      'the canonical JSON of `{"2":0,"10":1}` is `{"10":1,"2":0}`, while that `JSON.stringify` gives `{"2":0,"10":1}`'
+      'Canonical JSON writes every object, at any depth, this way: sort its keys by UTF-16 code unit; then write ' +
+        'the array-index keys first, in ascending numeric order, then the other keys in that sorted order. An ' +
+        'array-index key is the canonical decimal form of an integer from 0 to 4294967294'
     );
-    expect(stableJSONStringify({ '2': 0, '10': 1 })).toBe('{"10":1,"2":0}');
-    const sortedCopy = Object.fromEntries(Object.entries({ '10': 1, '2': 0 }).sort(([a], [b]) => (a < b ? -1 : 1)));
-    expect(JSON.stringify(sortedCopy)).toBe('{"2":0,"10":1}');
-    expect(flat(DOCS)).not.toContain('For parsed JSON this equals');
+    expect(flat(DOCS)).toContain('So `{"b":1,"10":2,"a":3,"2":4}` is written `{"2":4,"10":2,"a":3,"b":1}`.');
+    expect(stableJSONStringify(JSON.parse('{"b":1,"10":2,"a":3,"2":4}'))).toBe('{"2":4,"10":2,"a":3,"b":1}');
+    expect(flat(DOCS)).toContain(
+      'which is how the issuer computes it at commit 5e295dc4'
+    );
+    expect(flat(DOCS)).not.toContain('This difference is known and not yet resolved.');
+    expect(flat(DOCS)).not.toContain('kept like any other key');
+    expect(flat(section(README, '## Limits'))).not.toContain('Integer-like keys');
   });
 
-  it('keeps a key named __proto__, as the docs say, and the docs state the difference from the issuer', () => {
-    expect(stableJSONStringify(JSON.parse('{"b":1,"__proto__":2}'))).toBe('{"__proto__":2,"b":1}');
-    expect(flat(DOCS)).toContain('A key named `__proto__` is kept like any other key.');
-    expect(flat(DOCS)).toContain('This difference is known and not yet resolved.');
-    expect(flat(section(README, '## Limits'))).toContain('**Integer-like keys.**');
+  it('states the __proto__ refusal and why, in the docs and in the exit-code table', () => {
+    expect(flat(DOCS)).toContain(
+      'A key named `__proto__` in the hashed data (anywhere in `findingsCore`, and in v3 anywhere in ' +
+        '`candidateLedger`) makes `verify` and `diff` refuse the certificate (exit 2). Rebuilding an object with that key ' +
+        "runs JavaScript's prototype setter, so the issuer's hash skips the key, and the data under it would not " +
+        'be covered by the signature.'
+    );
+    expect(flat(DOCS)).toContain('and that no key in the hashed data is named `__proto__`');
+    const exit2 = README.split('\n').find((line) => line.startsWith('| 2 |')) ?? '';
+    expect(exit2).toContain("a key named `__proto__` in the hashed data, which the issuer's hash skips");
   });
 });
 

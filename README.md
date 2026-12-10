@@ -153,7 +153,7 @@ signer's word.
 | --- | --- |
 | 0 | Success (for `diff`: no structural drift) |
 | 1 | Usage or other error, including `--check-coherence` on a v1 or v2 certificate or a PDF or DOCX source, and a `keys` URL that is not https (or http for localhost) |
-| 2 | The certificate is not strict JSON or its structure is invalid: for example a member name given twice, a number out of range, a root value that could be read two ways, or two ledger rows with the same step and ordinal. Also a `keys` URL with a username or password in it, and `reproduce`, always |
+| 2 | The certificate is not strict JSON or its structure is invalid: for example a member name given twice, a number out of range, a root value that could be read two ways, two ledger rows with the same step and ordinal, or a key named `__proto__` in the hashed data, which the issuer's hash skips. Also a `keys` URL with a username or password in it, and `reproduce`, always |
 | 3 | A signature, hash or coherence check failed, including a signature not in its canonical form |
 | 4 | The signing key was not valid at `issuedAt`: revoked, or outside its validity window |
 | 5 | `diff`: structural drift (the stored core hash or document hash differs) |
@@ -189,10 +189,6 @@ signer's word.
   the key's dates; in v1 and v2 the signature does not cover it, and a
   historical check cannot catch a backdated certificate signed with a stolen
   key.
-- **Integer-like keys.** For an object with keys such as `"2"` and `"10"`, or
-  a key named `__proto__`, this verifier's canonical JSON differs from the
-  issuer's, so a certificate whose hashed data holds such an object would fail
-  with a hash mismatch. See [Recipes](docs/certificates.md#recipes).
 - **`diff` does not verify.** It compares two certificates without checking
   signatures or hashes, so run `verify` on both first.
 - **No rerun.** Nothing here reruns the issuer's analysis or judges its
