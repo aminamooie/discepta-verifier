@@ -1,0 +1,310 @@
+/**
+ * What the README and docs/certificates.md say, checked against the code wherever the code
+ * can answer: the canonical-JSON example, the escaped character categories, which v3 root
+ * values are optional, the timestamp forms, the claim levels and the cache's source record.
+ * Where the point is wording (an over-claim removed, a term defined, a limit stated), the
+ * test pins the wording.
+ */
+
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ROOT } from './helpers/cli.js';
+import { makeKey, seal, v3Cert } from './helpers/fixtures.js';
+import { stableJSONStringify } from '../lib/hash.js';
+import { CACHE_SOURCE_FILE } from '../lib/manifest.js';
+import { ESCAPED_CATEGORIES } from '../lib/output.js';
+import {
+  CLAIM_LEVEL_PIPELINE_REPRODUCIBLE,
+  CLAIM_LEVEL_REVIEW_RECORD,
+  validateCertificateStructure,
+} from '../lib/schema.js';
+import { parseTimestamp } from '../lib/time.js';
+
+const read = (path: string) => readFileSync(join(ROOT, path), 'utf-8');
+const README = read('README.md');
+const DOCS = read('docs/certificates.md');
+/** Text with every run of whitespace made one space, so line breaks do not matter. */
+const flat = (text: string) => text.replace(/\s+/g, ' ');
+
+function section(text: string, heading: string): string {
+  const start = text.indexOf(`\n${heading}\n`);
+  if (start < 0) throw new Error(`no "${heading}" section`);
+  const rest = text.slice(start + heading.length + 2);
+  const level = heading.split(' ')[0];
+  const end = rest.search(new RegExp(`\\n${level} `));
+  return end < 0 ? rest : rest.slice(0, end);
+}
+
+describe('canonical JSON (recipes)', () => {
+  it('the documented example is what the code writes, and JSON.stringify of a sorted copy is not', () => {
+    expect(flat(DOCS)).toContain(
+      'the canonical JSON of `{"2":0,"10":1}` is `{"10":1,"2":0}`, while that `JSON.stringify` gives `{"2":0,"10":1}`'
+    );
+    expect(stableJSONStringify({ '2': 0, '10': 1 })).toBe('{"10":1,"2":0}');
+    const sortedCopy = Object.fromEntries(Object.entries({ '10': 1, '2': 0 }).sort(([a], [b]) => (a < b ? -1 : 1)));
+    expect(JSON.stringify(sortedCopy)).toBe('{"2":0,"10":1}');
+    expect(flat(DOCS)).not.toContain('For parsed JSON this equals');
+  });
+
+  it('keeps a key named __proto__, as the docs say, and the docs state the difference from the issuer', () => {
+    expect(stableJSONStringify(JSON.parse('{"b":1,"__proto__":2}'))).toBe('{"__proto__":2,"b":1}');
+    expect(flat(DOCS)).toContain('A key named `__proto__` is kept like any other key.');
+    expect(flat(DOCS)).toContain('This difference is known and not yet resolved.');
+    expect(flat(section(README, '## Limits'))).toContain('**Integer-like keys.**');
+  });
+});
+
+describe('printing untrusted text', () => {
+  it('the README and the docs name exactly the categories the code escapes', () => {
+    expect([...ESCAPED_CATEGORIES]).toEqual(['Cc', 'Cf', 'Zl', 'Zp']);
+    expect(flat(README)).toContain(
+      'Unicode categories Cc (controls), Cf (format characters), Zl (line separator) and Zp (paragraph separator)'
+    );
+    expect(flat(DOCS)).toContain(
+      'Unicode general categories Cc (control), Cf (format), Zl (line separator) and Zp (paragraph separator)'
+    );
+  });
+
+  it('every character the docs give as an example is in one of those categories', () => {
+    const named = [0x202e, 0x2066, 0x061c, 0x00ad, 0xfeff, 0xfff9, 0xfffb, 0xe0001, 0xe0020, 0xe007f];
+    for (const code of named) {
+      const label = `U+${code.toString(16).toUpperCase().padStart(4, '0')}`;
+      expect(DOCS, label).toContain(label);
+      expect(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(String.fromCodePoint(code)), label).toBe(true);
+    }
+  });
+});
+
+describe('reading files', () => {
+  it('states how the issuer decodes text: one leading byte-order mark dropped, invalid bytes to U+FFFD', () => {
+    expect(flat(DOCS)).toContain(
+      'drops one leading byte-order mark and replaces each invalid byte sequence with U+FFFD'
+    );
+    expect(flat(DOCS)).toContain('So `documentHash` covers a leading byte-order mark and `canonicalTextHash` does not.');
+    expect(flat(DOCS)).not.toContain('decoded as UTF-8, with no normalization of any kind');
+  });
+
+  it('states that a certificate or manifest file may start with one byte-order mark', () => {
+    expect(flat(DOCS)).toContain('One leading byte-order mark is allowed and ignored, as RFC 8259 permits.');
+    expect(flat(DOCS)).toContain('read as strict JSON like a certificate, with one leading byte-order mark allowed');
+  });
+});
+
+describe('the trust anchor', () => {
+  it('says the certificate names its key, never that any key in the manifest will do', () => {
+    for (const text of [README, DOCS]) expect(flat(text)).not.toContain('verifies if any key');
+    expect(flat(README)).toContain('the key manifest entry whose `keyId` the certificate names');
+    expect(flat(DOCS)).toContain('the manifest entry whose `keyId` matches');
+    expect(flat(DOCS)).toContain('A manifest that lists one `keyId` twice, or one public key under two `keyId`s, is invalid (exit 7)');
+  });
+
+  it('says keys pull records its URL, in the file the code writes', () => {
+    expect(flat(DOCS)).toContain(`Beside the cached manifest it writes \`${CACHE_SOURCE_FILE}\``);
+    expect(flat(README)).toContain('records the URL it fetched from');
+  });
+
+  it('.gitignore no longer says keys pull writes .cache/ in the repository', () => {
+    const gitignore = read('.gitignore');
+    expect(gitignore).not.toContain('# Key manifest cache written by `keys pull`');
+    expect(gitignore).toContain('`keys pull` never writes here');
+  });
+});
+
+describe('terms', () => {
+  // Found inside each test, so a missing section fails each test rather than the file.
+  const terms = () => section(DOCS, '## Terms');
+
+  it('are defined in docs/certificates.md, which the README links to', () => {
+    expect(README).toContain('(docs/certificates.md#terms)');
+    for (const term of [
+      '**Discepta**',
+      '**Matter journals and delivery records**',
+      '**Issuer**',
+      '**Root hash**',
+      '**Key manifest**',
+      '**Fingerprint**',
+      '**Candidate ledger**',
+      '**Anchored quote**',
+      '**Repaired span**',
+      '**Claim level**',
+      '**Source lineage**',
+      '**`text-passthrough-v1`**',
+      '**Historical check**',
+      '**Retiring**',
+      '**`lineage.manifestHash`**',
+      '**Structural drift**',
+    ]) {
+      expect(terms(), term).toContain(term);
+    }
+  });
+
+  it('say what Discepta is in the agreed words', () => {
+    const words = 'a product that stress-tests and repairs consequential documents with AI agents';
+    expect(flat(terms())).toContain(words);
+    expect(flat(README)).toContain(`Discepta is ${words}.`);
+  });
+
+  it('give the claim levels the code accepts', () => {
+    for (const level of [CLAIM_LEVEL_REVIEW_RECORD, CLAIM_LEVEL_PIPELINE_REPRODUCIBLE]) {
+      expect(terms()).toContain(`\`${level}\``);
+    }
+  });
+
+  it('use no word the code no longer uses', () => {
+    for (const text of [README, DOCS]) {
+      expect(text).not.toMatch(/narrative drift/i);
+      expect(text).not.toContain('rederivation');
+      expect(text).not.toContain('--show-expired');
+    }
+  });
+});
+
+describe('recipes', () => {
+  it('give the evidence-quote hash, with an exclusive end', () => {
+    expect(flat(DOCS)).toContain('`evidence_quote_hash` = `contentHash(text.slice(start, end))`');
+    expect(flat(DOCS)).toContain('both count UTF-16 code units, and `end` is exclusive');
+  });
+
+  it('list the optional v3 values, and the validator agrees', () => {
+    expect(flat(DOCS)).toContain(
+      'Of these, `document.byteSize`, `hashes.candidateLedgerFileHash`, `hashes.candidateLedgerByteSize`, ' +
+        '`hashes.reproducibilityProfileHash`, `hashes.reviewerAttestationHash` and the source lineage ' +
+        '(`lineage.sourceLineage`, and either of its two values) are optional; every other value is required.'
+    );
+    expect(flat(DOCS)).toContain('An absent value, `null` and an empty string are all written as the empty string');
+
+    const key = makeKey('key-docs');
+    const full = () => {
+      const cert = v3Cert() as unknown as Record<string, Record<string, unknown>>;
+      Object.assign(cert.hashes, {
+        candidateLedgerFileHash: 'sha256:' + '1'.repeat(64),
+        candidateLedgerByteSize: 2048,
+        reproducibilityProfileHash: 'sha256:' + '2'.repeat(64),
+        reviewerAttestationHash: 'sha256:' + '3'.repeat(64),
+      });
+      cert.lineage.sourceLineage = { sourceAnalysisId: 'analysis-0', sourceCoreHash: 'sha256:' + '4'.repeat(64) };
+      return cert;
+    };
+    const without = (path: string[]) => {
+      const cert = full();
+      let parent: Record<string, unknown> = cert;
+      for (const name of path.slice(0, -1)) parent = parent[name] as Record<string, unknown>;
+      delete parent[path[path.length - 1]];
+      return validateCertificateStructure(seal(cert as never, key));
+    };
+
+    expect(validateCertificateStructure(seal(full() as never, key))).toEqual({ valid: true, errors: [] });
+    const optional = [
+      ['document', 'byteSize'],
+      ['hashes', 'candidateLedgerFileHash'],
+      ['hashes', 'candidateLedgerByteSize'],
+      ['hashes', 'reproducibilityProfileHash'],
+      ['hashes', 'reviewerAttestationHash'],
+      ['lineage', 'sourceLineage', 'sourceAnalysisId'],
+      ['lineage', 'sourceLineage', 'sourceCoreHash'],
+      ['lineage', 'sourceLineage'],
+    ];
+    for (const path of optional) expect(without(path).valid, path.join('.')).toBe(true);
+    const required = [
+      ['schemaVersion'],
+      ['claimLevel'],
+      ['issuedAt'],
+      ['analysisId'],
+      ['document', 'documentHash'],
+      ['document', 'canonicalTextHash'],
+      ['document', 'textExtractorVersion'],
+      ['lineage', 'engineVersion'],
+      ['lineage', 'promptSetVersion'],
+      ['lineage', 'promptSetHash'],
+      ['lineage', 'contractVersion'],
+      ['lineage', 'compilerVersion'],
+      ['lineage', 'normalizerVersion'],
+      ['lineage', 'coreSchemaVersion'],
+    ];
+    for (const path of required) expect(without(path).valid, path.join('.')).toBe(false);
+  });
+
+  it('give the timestamp forms the check accepts and refuses', () => {
+    const recipe = flat(DOCS);
+    expect(recipe).toContain('must take one of these forms, which overlap RFC 3339 without matching it');
+    expect(recipe).toContain('`YYYY-MM-DDTHH:MM` followed by `Z` or an offset, a form RFC 3339 lacks');
+    for (const accepted of [
+      '2026-06-20',
+      '2026-06-20T12:00:00Z',
+      '2026-06-20T12:00:00.123456789+02:00',
+      '2026-06-20t12:00:00z',
+      '2026-06-20T12:00Z',
+      '2026-06-20T12:00-05:30',
+    ]) {
+      expect(parseTimestamp(accepted), accepted).not.toBeNull();
+    }
+    for (const refused of [
+      '2026-06-20T12:00:00',
+      '2026-06-20 12:00:00Z',
+      '2026-06-30T23:59:60Z',
+      '2026-06-20T12:00:00.1234567890Z',
+      '2026-06-20T24:00:00Z',
+      '2026-06-20T12:00:00+24:00',
+      '2026-02-30',
+      '20260620',
+    ]) {
+      expect(parseTimestamp(refused), refused).toBeNull();
+    }
+  });
+});
+
+describe('claims', () => {
+  it('claim no more than the code does', () => {
+    expect(flat(README)).not.toContain('Is this the certificate the key holder signed, unaltered');
+    for (const text of [README, DOCS]) {
+      expect(flat(text)).toContain('Are the signed parts of this certificate unaltered since the key holder signed them');
+      expect(flat(text)).toContain('Every run that finds the signing key in the manifest prints');
+    }
+    expect(flat(README)).not.toContain('Every run prints');
+    expect(flat(README)).not.toContain('once the package is installed');
+    expect(flat(README)).toContain('The package is not published to npm yet.');
+    expect(flat(README)).not.toContain('also check that the recipes are complete');
+    expect(flat(README)).toContain('so the examples check the recipes on one document');
+    expect(flat(README)).not.toContain('recomputes every signed hash');
+    expect(flat(README)).toContain('`npm run examples` makes a fresh set with a new key in a new temporary folder');
+  });
+
+  it('say what the checks cannot tell', () => {
+    const caveat =
+      'cannot tell a genuine old certificate from one signed after the revocation with a stolen key and a backdated `issuedAt`';
+    expect(flat(README)).toContain(caveat);
+    expect(flat(DOCS)).toContain(caveat);
+
+    const limits = flat(section(README, '## Limits'));
+    for (const name of [
+      'hashes.candidateLedgerFileHash',
+      'hashes.candidateLedgerByteSize',
+      'hashes.reproducibilityProfileHash',
+      'hashes.reviewerAttestationHash',
+    ]) {
+      expect(limits).toContain(`\`${name}\``);
+      expect(flat(DOCS)).toContain(`\`${name}\``);
+    }
+    expect(limits).toContain('compares them with nothing');
+    expect(flat(DOCS)).toContain('`verify` checks them only as signed values');
+    expect(flat(DOCS)).toContain('a signed `pipeline_reproducible` claim, which this verifier does not check');
+  });
+
+  it('describe the output as it is: every field, the count first, and --quiet keeping qualifications', () => {
+    expect(flat(DOCS)).toContain('Nothing is left out, however many fields there are.');
+    expect(flat(DOCS)).toContain('gives the number of fields first');
+    expect(flat(DOCS)).toContain('"Verified: review-record coherence against" and its full path');
+    expect(flat(DOCS)).toContain(
+      'It still prints the first line, every `!` line, the coherence line, where the keys came from and the fingerprint.'
+    );
+    expect(flat(DOCS)).toContain('`keys list` lists every key in the manifest with its fingerprint, including expired and revoked keys');
+  });
+
+  it('describe diff as it is: what it compares, and no drift class it does not check', () => {
+    const diff = flat(section(DOCS, '## `diff` does not verify'));
+    expect(diff).toContain('the finding counts (claims, assumptions, contradictions and questions)');
+    expect(diff).toContain('names, by ID, the findings added, removed or changed');
+    expect(diff).toContain('checks the structure of both files but no signature and no hash');
+  });
+});

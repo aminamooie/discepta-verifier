@@ -1,15 +1,11 @@
 /**
- * Tests for verify command
+ * The library functions behind the verify command, called directly: structure validation,
+ * root-hash reconstruction, signature checks, key lookup by ID (revoked keys are still found;
+ * the command decides what to do with them) and tampering regressions.
  *
- * Certificate verification with exit codes
- *
- * Tests cover:
- * - Successful verification (exit 0)
- * - Schema validation failures (exit 2)
- * - Root hash mismatch (exit 3)
- * - Signature failures (exit 3)
- * - Revoked keys are still found by ID (the verify command decides what to do with them)
- * - Tampering regression
+ * These tests do not run the CLI and assert no exit codes. The built command's exit codes
+ * are tested in runtime-smoke.test.ts, v3-runtime-smoke.test.ts and the other files that
+ * use runCli.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';

@@ -1,11 +1,18 @@
 **discepta-verifier** verifies Discepta's analysis certificates (`analysis.cert` v1, v2 and v3) offline. It does not verify Matter journals or delivery records.
 
-A certificate is a JSON file that the issuer signs when an analysis finishes. It
-holds the findings, hashes of the findings and of the method that produced
-them, and an Ed25519 signature over a root hash built from those values. This
-command-line tool checks the signature with a public key you choose, recomputes
-every signed hash from the data in the file, and, for v3 certificates of text
-documents, checks the certificate against the original document.
+Discepta is a product that stress-tests and repairs consequential documents
+with AI agents. Matter journals and delivery records are its records of the
+work done on a matter and of what it delivered; they use other formats.
+
+A certificate is a JSON file that the issuer, the Discepta service that ran
+the analysis, signs when an analysis finishes. It holds the findings, hashes
+of the findings and of the method that produced them, and an Ed25519
+signature over a root hash: one hash over those values. This command-line
+tool checks the signature with a public key you choose, recomputes the
+findings, core and ledger hashes from the data in the file, and, for v3
+certificates of text documents, checks the certificate against the original
+document. [Terms](docs/certificates.md#terms) defines the words this README
+uses.
 
 It needs Node.js 22 or later. `verify` never uses the network.
 
@@ -24,8 +31,9 @@ invented memo, a certificate for it signed with a throwaway key, that key's
 manifest, and tampered copies (see [Examples](#examples)).
 
 The example certificate verifies. The output names the manifest the key came
-from and the signing key's fingerprint, and lists every field as covered or
-not covered by the signature. Expect exit code 0, with "Certificate verification successful".
+from and the signing key's fingerprint, and lists each field of the
+certificate, apart from the signature block, as covered or not covered by the
+signature. Expect exit code 0, with "Certificate verification successful".
 
 ```sh
 node dist/index.js verify examples/certificate.json --manifest examples/keys.json
@@ -78,10 +86,18 @@ node dist/index.js keys list --manifest examples/keys.json
 
 Add `--json` to any command for machine-readable output.
 
+Every value read from a certificate or a key manifest is printed with each
+character in the Unicode categories Cc (controls), Cf (format characters), Zl
+(line separator) and Zp (paragraph separator) shown as a visible escape, so a
+crafted file cannot recolour, reorder or hide what the terminal shows.
+`--json` writes those characters as JSON escapes, which parse back to the
+exact values.
+
 ## Trust: where the keys come from
 
-A certificate verifies if any key in the key manifest signed it, so the
-manifest is the trust anchor.
+`verify` checks the signature with the key manifest entry whose `keyId` the
+certificate names, so the manifest, a JSON list of public keys, is the trust
+anchor.
 
 - `verify --manifest <file>` uses that file. Without `--manifest`, `verify`
   uses the per-user cache that only `keys pull --url <url>` writes:
@@ -89,10 +105,15 @@ manifest is the trust anchor.
   `~/.cache/discepta-verifier/manifest.json`.
 - It never reads keys from the current directory, so a folder that ships its
   own manifest next to a forged certificate cannot make the forgery verify.
+- A manifest that lists one `keyId` twice, or one public key under two
+  `keyId`s, is refused (exit 7).
 - `keys pull` has no default URL. It fetches over https only (plain http only
-  for localhost), refuses redirects, and caches nothing invalid.
-- Every run prints where the keys came from and the signing key's
-  fingerprint: the SHA-256 of the raw public key.
+  for localhost), refuses redirects, caches nothing invalid, and records the
+  URL it fetched from. `verify` and `keys list` print that URL with the cache
+  path.
+- Every run that finds the signing key in the manifest prints where the keys
+  came from and the key's fingerprint, the SHA-256 of its 32 raw bytes, even
+  when a later check fails and under `--quiet`.
 
 Trust rests on comparing that fingerprint with one the issuer publishes
 through a channel you trust. **There are no official Discepta keys or
@@ -106,7 +127,7 @@ is a throwaway made for the examples: trust it for nothing else.
 
 | Claim level | The question | Checked by |
 | --- | --- | --- |
-| Artifact integrity | Is this the certificate the key holder signed, unaltered, with findings (and, in v3, a candidate ledger) that hash to the signed values? | `verify`, for v1, v2 and v3 |
+| Artifact integrity | Are the signed parts of this certificate unaltered since the key holder signed them, with findings (and, in v3, a candidate ledger) that hash to the signed values? | `verify`, for v1, v2 and v3 |
 | Review-record coherence | Was this v3 certificate issued for this exact document, and does each anchored quote sit where it says? | `verify --check-coherence <doc>`, for v3 certificates of text documents |
 | Pipeline reproducibility | Would rerunning the issuer's analysis give the same findings? | Not checked: `reproduce` always exits 2 |
 
@@ -117,7 +138,10 @@ and the hash recipes.
 `verify` also fails a certificate whose signing key is revoked, or whose
 `issuedAt` falls outside the key's validity window (exit 4). `--allow-revoked`
 accepts a revoked key for a historical check of a certificate issued before
-the revocation, and reports the key as revoked instead of a plain pass.
+the revocation, and reports the key as revoked instead of a plain pass. It
+cannot tell a genuine old certificate from one signed after the revocation
+with a stolen key and a backdated `issuedAt`, because `issuedAt` is the
+signer's word.
 
 ## Exit codes
 
@@ -125,22 +149,30 @@ the revocation, and reports the key as revoked instead of a plain pass.
 | --- | --- |
 | 0 | Success (for `diff`: no structural drift) |
 | 1 | Usage or other error, including `--check-coherence` on a v1 or v2 certificate or a PDF or DOCX source, and a refused `keys pull` URL |
-| 2 | The certificate's structure is invalid (and `reproduce`, always) |
-| 3 | A signature, hash or coherence check failed |
+| 2 | The certificate is not strict JSON or its structure is invalid: for example a member name given twice, a number out of range, a root value that could be read two ways, or two ledger rows with the same step and ordinal (and `reproduce`, always) |
+| 3 | A signature, hash or coherence check failed, including a signature not in its canonical form |
 | 4 | The signing key was not valid at `issuedAt`: revoked, or outside its validity window |
-| 5 | `diff`: structural drift (the core hash or the document hash differs) |
-| 7 | The key manifest cannot be read or is invalid |
-| 9 | No key manifest (no `--manifest` and nothing cached), or a network error in `keys pull` or `keys list --url` |
+| 5 | `diff`: structural drift (the stored core hash or document hash differs) |
+| 7 | The key manifest cannot be read or is invalid, including a `keyId` or public key listed twice |
+| 9 | No key manifest (no `--manifest` and nothing cached, for `verify` and `keys list`), a fetch refused by `--no-network`, or a network error in `keys pull` or `keys list --url` |
 
 ## Limits
 
 - **v1 and v2 sign less.** Their signature covers the schema version, the core
   hash (and through it the findings) and the method versions; v2 adds the
   source lineage. Their `analysisId`, `issuedAt` and every `document` field
-  could have been changed after signing, and the output lists them under "Not
-  covered by the signature". v3 signs those too, except the document's ID,
-  filename, content type and ingestion time. See the
+  could have been changed after signing; the first line of the output says
+  so, and the output lists them under "Not covered by the signature". v3
+  signs those too, except the document's ID, filename, content type and
+  ingestion time. See the
   [table](docs/certificates.md#what-the-signature-covers).
+- **Some v3 values are checked only as signed values.**
+  `hashes.candidateLedgerFileHash`, `hashes.candidateLedgerByteSize`,
+  `hashes.reproducibilityProfileHash` and `hashes.reviewerAttestationHash`
+  describe files that are not in the certificate: `verify` confirms the
+  issuer signed them and compares them with nothing. The same holds for
+  `lineage.promptSetHash`, a hash of prompts that are not published, and,
+  without `--check-coherence`, for the document hashes.
 - **Document checks are for text only.** `--check-coherence` needs a v3
   certificate whose source was read as plain UTF-8 text
   (`text-passthrough-v1`). PDF and DOCX sources need the issuer's text
@@ -150,29 +182,39 @@ the revocation, and reports the key as revoked instead of a plain pass.
   each finding matches a ledger row, or that the `evidence` text inside a
   finding appears in the document.
 - **`issuedAt` is the issuer's word.** The key-validity check compares it with
-  the key's dates; in v1 and v2 the signature does not cover it.
+  the key's dates; in v1 and v2 the signature does not cover it, and a
+  historical check cannot catch a backdated certificate signed with a stolen
+  key.
+- **Integer-like keys.** For an object with keys such as `"2"` and `"10"`, or
+  a key named `__proto__`, this verifier's canonical JSON differs from the
+  issuer's, so a certificate whose hashed data holds such an object would fail
+  with a hash mismatch. See [Recipes](docs/certificates.md#recipes).
 - **`diff` does not verify.** It compares two certificates without checking
   signatures or hashes, so run `verify` on both first.
 - **No rerun.** Nothing here reruns the issuer's analysis or judges its
-  findings.
+  findings; a signed `pipeline_reproducible` claim is reported as the
+  issuer's claim, unchecked.
 - **Analysis certificates only.** Matter journals, delivery records and other
   Discepta records are out of scope.
 
 ## Commands
 
-Run them as `node dist/index.js ...` from a clone, or as `discepta-verifier ...`
-once the package is installed.
+Run them as `node dist/index.js ...` from a clone. The package is not published
+to npm yet.
 
 | Command | What it does |
 | --- | --- |
 | `verify <certificate> [--manifest <file>] [--check-coherence <doc>] [--allow-revoked]` | Verify a certificate (exit codes above) |
 | `keys pull --url <url>` | Fetch a key manifest over https into the per-user cache |
-| `keys list [--manifest <file> \| --url <url>] [--show-expired]` | Show the keys in the cache, a file or a URL, with fingerprints |
+| `keys list [--manifest <file> \| --url <url>]` | List every key in the cache, a file or a URL, with fingerprints, marking expired and revoked keys |
 | `diff <from> <to> [--verbose]` | Compare two certificates; exit 5 on structural drift |
 | `reproduce <certificate>` | Not available: always exits 2 |
 
-Global options: `--json`, `--quiet`, and `--no-network`, which refuses network
-access for `keys pull` and `keys list --url`.
+Global options: `--json`; `--quiet`, which leaves out `verify`'s field lists
+but still prints its verdict, every qualification, where the keys came from
+and the fingerprint (for `keys` and `diff` it prints nothing on success, so
+only the exit code tells the result); and `--no-network`, which refuses
+`keys pull` and `keys list --url` (exit 9).
 
 ## Examples
 
@@ -180,8 +222,10 @@ access for `keys pull` and `keys list --url`.
 `examples/document.md`, with a throwaway key whose private half was never
 written down. It computes the hashes from the recipes in
 [docs/certificates.md](docs/certificates.md#recipes) without this package's
-code, so the examples also check that the recipes are complete.
-`npm run examples` makes a fresh set with a new key.
+code, so the examples check the recipes on one document.
+`npm run examples` makes a fresh set with a new key in a new temporary folder
+and prints the folder's path; it never overwrites the committed files. To
+replace them, run `node examples/make-examples.mjs examples`.
 
 | Certificate, document or manifest | What changed | `verify` result |
 | --- | --- | --- |

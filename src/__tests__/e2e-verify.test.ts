@@ -1,18 +1,11 @@
 /**
- * E2E tests for CLI verification with real file I/O
+ * Library-level verification with certificates and key manifests read from disk: loading and
+ * validating a certificate, loading a manifest, the verification chain, and tampering
+ * detection, all through the library functions (loadManifestFromFile,
+ * validateCertificateStructure and the rest), called directly.
  *
- * These tests exercise the verification flow
- * with actual file operations, complementing the library-level tests.
- *
- * Note: We test at the library function level (loadManifestFromFile,
- * validateCertificateStructure, etc.) rather than verifyCommand directly,
- * because verifyCommand's outer try/catch catches all thrown exits.
- *
- * Tests cover:
- * - Loading and validating certificate from disk
- * - Loading key manifest from disk
- * - Full verification flow with real files
- * - Tampering detection with files
+ * Despite the file name, these tests do not run the CLI. The built command is run in
+ * runtime-smoke.test.ts, v3-runtime-smoke.test.ts and the other files that use runCli.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';

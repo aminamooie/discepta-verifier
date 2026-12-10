@@ -60,7 +60,9 @@ export function checkCoherence(documentBytes: Uint8Array, cert: AnalysisCertific
   }
 
   // 3. canonicalTextHash — the UTF-8 text used for evidence anchoring (decode only AFTER the
-  // raw-byte checks above).
+  // raw-byte checks above). Decoded exactly as the issuer's text-passthrough-v1 extractor
+  // decodes it: WHATWG UTF-8 with default options, which drops one leading byte-order mark
+  // (EF BB BF) and turns each invalid byte sequence into U+FFFD. Nothing else changes.
   const canonicalText = new TextDecoder('utf-8').decode(documentBytes);
   const recomputedTextHash = contentHash(canonicalText);
   if (recomputedTextHash !== cert.document.canonicalTextHash) {

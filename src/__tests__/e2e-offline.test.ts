@@ -1,12 +1,10 @@
 /**
- * E2E tests for CLI offline verification with real file I/O
+ * Library-level verification with a key manifest read from a local file: the manifest loader,
+ * structure validation, root-hash reconstruction and signature check, called directly, and a
+ * manifest that does not hold the signing key.
  *
- * Tests offline verification scenarios
- * where the key manifest is loaded from a local file.
- *
- * Tests cover:
- * - Offline verification with a local key manifest file
- * - A manifest that does not contain the signing key
+ * Despite the file name, these tests do not run the CLI. The built command is run in
+ * runtime-smoke.test.ts, v3-runtime-smoke.test.ts and the other files that use runCli.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';

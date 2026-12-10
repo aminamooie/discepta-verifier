@@ -7,7 +7,8 @@ dist/
 # Test coverage
 coverage/
 
-# Key manifest cache written by `keys pull`
+# Tool caches. `keys pull` never writes here: it writes the per-user cache
+# ($XDG_CACHE_HOME/discepta-verifier or ~/.cache/discepta-verifier).
 .cache/
 
 # npm pack output
