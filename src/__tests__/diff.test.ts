@@ -1,213 +1,85 @@
 /**
- * Tests for certificate diff utilities
+ * diffCertificates(), called directly, on sealed certificates.
+ *
+ * The CLI's own exit codes and wording are tested by running the built command in
+ * diffCommand.test.ts.
  */
 
 import { describe, it, expect } from 'vitest';
 import { diffCertificates, DriftType } from '../lib/diff.js';
-import type { AnalysisCertificate } from '../lib/schema.js';
+import { makeKey, seal, v1Cert, v3Cert } from './helpers/fixtures.js';
 
-// Helper to create a valid certificate for testing
-function createValidCertificate(overrides: Partial<AnalysisCertificate> = {}): AnalysisCertificate {
-  return {
-    schemaVersion: 'analysis.cert.v1',
-    issuedAt: '2025-01-01T00:00:00Z',
-    analysisId: 'test-analysis-id',
-    document: {
-      documentId: 'doc-123',
-      filename: 'test.pdf',
-      documentHash: 'sha256:' + 'a'.repeat(64),
-      byteSize: 1024,
-      contentType: 'application/pdf',
-      ingestedAt: '2025-01-01T00:00:00Z',
-    },
-    lineage: {
-      engineVersion: '1.0.0',
-      promptSetVersion: 'v1',
-      promptSetHash: 'sha256:' + 'b'.repeat(64),
-      coreSchemaVersion: '1.0',
-    },
-    hashes: {
-      coreHash: 'sha256:' + 'c'.repeat(64),
-      findingsDataHash: 'sha256:' + 'd'.repeat(64),
-      certificateRootHash: 'sha256:' + 'e'.repeat(64),
-    },
-    findingsCore: {
-      claims: [
-        { id: 'C-001', type: 'claim', title: 'Test claim' },
-      ],
-      assumptions: [
-        { id: 'A-001', type: 'assumption', title: 'Test assumption' },
-      ],
-      contradictions: [],
-      questions: [],
-      metrics: {
-        totalFindings: 2,
-        riskScore: 50,
-        criticalCount: 0,
-      },
-    },
-    verification: {
-      signature: {
-        algorithm: 'eddsa_ed25519',
-        publicKeyId: 'key-001',
-        signatureB64: 'test-signature',
-      },
-    },
-    ...overrides,
-  } as AnalysisCertificate;
-}
+const key = makeKey('key-diff');
 
-describe('diffCertificates', () => {
-  describe('DriftType.None', () => {
-    it('returns None when certificates are identical', () => {
-      const cert1 = createValidCertificate();
-      const cert2 = createValidCertificate();
-
-      const result = diffCertificates(cert1, cert2);
-
-      expect(result.driftType).toBe(DriftType.None);
-      expect(result.structuralDrift).toBe(false);
-      expect(result.narrativeDrift).toBe(false);
-    });
-
-    it('returns None when only non-tracked fields differ', () => {
-      const cert1 = createValidCertificate();
-      const cert2 = createValidCertificate({ issuedAt: '2025-02-01T00:00:00Z' });
-
-      const result = diffCertificates(cert1, cert2);
-
-      expect(result.driftType).toBe(DriftType.None);
-    });
+describe('diffCertificates()', () => {
+  it('finds nothing between a certificate and its copy', () => {
+    const cert = seal(v3Cert(), key);
+    const diff = diffCertificates(cert, structuredClone(cert), true);
+    expect(diff.driftType).toBe(DriftType.None);
+    expect(diff.structuralDrift).toBe(false);
+    expect(Object.values(diff.details).every((changed) => changed === false)).toBe(true);
+    expect(diff.findingsDisagreeWithHashes).toBe(false);
+    for (const change of Object.values(diff.findingsDiff ?? {})) {
+      expect(change).toEqual({ added: [], removed: [], changed: [] });
+    }
   });
 
-  describe('DriftType.Structural', () => {
-    it('detects structural drift when coreHash changes', () => {
-      const cert1 = createValidCertificate();
-      const cert2 = createValidCertificate({
-        hashes: {
-          ...cert1.hashes,
-          coreHash: 'sha256:' + 'f'.repeat(64),
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2);
-
-      expect(result.driftType).toBe(DriftType.Structural);
-      expect(result.structuralDrift).toBe(true);
-      expect(result.details.coreHashChanged).toBe(true);
-    });
-
-    it('detects structural drift when documentHash changes', () => {
-      const cert1 = createValidCertificate();
-      const cert2 = createValidCertificate({
-        document: {
-          ...cert1.document,
-          documentHash: 'sha256:' + 'f'.repeat(64),
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2);
-
-      expect(result.driftType).toBe(DriftType.Structural);
-      expect(result.structuralDrift).toBe(true);
-      expect(result.details.documentChanged).toBe(true);
-    });
+  it('a finding whose content changed under the same ID is structural drift, and is named', () => {
+    const from = seal(v3Cert(), key);
+    const edited = v3Cert();
+    edited.findingsCore.claims[0].title = 'A different claim';
+    const to = seal(edited, key);
+    const diff = diffCertificates(from, to, true);
+    expect(diff.driftType).toBe(DriftType.Structural);
+    expect(diff.details.coreHashChanged).toBe(true);
+    expect(diff.details.findingsContentChanged).toBe(true);
+    expect(diff.details.findingsCountChanged).toBe(false);
+    expect(diff.findingsDiff?.claims).toEqual({ added: [], removed: [], changed: ['C-001'] });
   });
 
-  describe('DriftType.Narrative', () => {
-    it('detects narrative drift when only findings counts change', () => {
-      const cert1 = createValidCertificate();
-      const cert2 = createValidCertificate({
-        findingsCore: {
-          ...cert1.findingsCore,
-          claims: [
-            { id: 'C-001', type: 'claim', title: 'Test claim' },
-            { id: 'C-002', type: 'claim', title: 'Another claim' },
-          ],
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2);
-
-      expect(result.driftType).toBe(DriftType.Narrative);
-      expect(result.narrativeDrift).toBe(true);
-      expect(result.structuralDrift).toBe(false);
-      expect(result.details.findingsCountChanged).toBe(true);
-    });
+  it('counts questions with the other findings', () => {
+    const from = seal(v3Cert(), key);
+    const more = v3Cert();
+    more.findingsCore.questions.push({ id: 'Q-001', type: 'question', title: 'Who signs off?' });
+    const diff = diffCertificates(from, seal(more, key), true);
+    expect(diff.details.findingsCountChanged).toBe(true);
+    expect(diff.counts.from.questions).toBe(0);
+    expect(diff.counts.to.questions).toBe(1);
+    expect(diff.findingsDiff?.questions.added).toEqual(['Q-001']);
   });
 
-  describe('details', () => {
-    it('tracks engineVersion changes', () => {
-      const cert1 = createValidCertificate();
-      const cert2 = createValidCertificate({
-        lineage: {
-          ...cert1.lineage,
-          engineVersion: '2.0.0',
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2);
-
-      expect(result.details.engineVersionChanged).toBe(true);
-    });
-
-    it('tracks promptSetVersion changes', () => {
-      const cert1 = createValidCertificate();
-      const cert2 = createValidCertificate({
-        lineage: {
-          ...cert1.lineage,
-          promptSetVersion: 'v2',
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2);
-
-      expect(result.details.promptVersionChanged).toBe(true);
-    });
+  it('compares finding content regardless of key order', () => {
+    const from = seal(v3Cert(), key);
+    const to = structuredClone(from);
+    const claim = to.findingsCore.claims[0] as unknown as Record<string, unknown>;
+    to.findingsCore.claims[0] = Object.fromEntries(Object.entries(claim).reverse()) as never;
+    expect(diffCertificates(from, to, true).findingsDiff?.claims.changed).toEqual([]);
   });
 
-  describe('verbose mode', () => {
-    it('includes findingsDiff when verbose=true', () => {
-      const cert1 = createValidCertificate();
-      const cert2 = createValidCertificate();
+  it('flags findings that changed while the stored core hash did not: one file would fail verify', () => {
+    const from = seal(v3Cert(), key);
+    const tampered = structuredClone(from);
+    tampered.findingsCore.claims.pop();
+    const diff = diffCertificates(from, tampered);
+    expect(diff.driftType).toBe(DriftType.None);
+    expect(diff.findingsDisagreeWithHashes).toBe(true);
+  });
 
-      const result = diffCertificates(cert1, cert2, true);
+  it('flags a changed stored core hash over identical findings and versions', () => {
+    const from = seal(v1Cert(), key);
+    const to = structuredClone(from);
+    to.hashes.coreHash = 'sha256:' + '0'.repeat(64);
+    const diff = diffCertificates(from, to);
+    expect(diff.driftType).toBe(DriftType.Structural);
+    expect(diff.findingsDisagreeWithHashes).toBe(true);
+  });
 
-      expect(result.findingsDiff).toBeDefined();
-      expect(result.findingsDiff?.addedClaims).toEqual([]);
-      expect(result.findingsDiff?.removedClaims).toEqual([]);
-    });
-
-    it('does not include findingsDiff when verbose=false', () => {
-      const cert1 = createValidCertificate();
-      const cert2 = createValidCertificate();
-
-      const result = diffCertificates(cert1, cert2, false);
-
-      expect(result.findingsDiff).toBeUndefined();
-    });
-
-    it('tracks added and removed findings', () => {
-      const cert1 = createValidCertificate();
-      const cert2 = createValidCertificate({
-        findingsCore: {
-          ...cert1.findingsCore,
-          claims: [
-            { id: 'C-002', type: 'claim', title: 'New claim' },
-          ],
-          assumptions: [
-            { id: 'A-001', type: 'assumption', title: 'Test assumption' },
-            { id: 'A-002', type: 'assumption', title: 'New assumption' },
-          ],
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2, true);
-
-      expect(result.findingsDiff?.addedClaims).toContain('C-002');
-      expect(result.findingsDiff?.removedClaims).toContain('C-001');
-      expect(result.findingsDiff?.addedAssumptions).toContain('A-002');
-      expect(result.findingsDiff?.removedAssumptions).toEqual([]);
-    });
+  it('a different document is structural drift on its own', () => {
+    const from = seal(v3Cert(), key);
+    const other = seal(v3Cert('Another document entirely. Revenue will triple within two years.'), key);
+    const diff = diffCertificates(from, other);
+    expect(diff.details.documentChanged).toBe(true);
+    expect(diff.details.coreHashChanged).toBe(false);
+    expect(diff.structuralDrift).toBe(true);
   });
 });

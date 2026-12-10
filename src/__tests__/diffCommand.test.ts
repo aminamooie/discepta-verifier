@@ -1,282 +1,89 @@
 /**
- * Tests for diff command
+ * The diff command, run as the built CLI on sealed certificates.
  *
- * Certificate comparison with exit codes
- *
- * Tests cover:
- * - No drift (exit 0)
- * - Narrative drift (exit 0)
- * - Structural drift (exit 5)
- * - Schema validation failures (exit 2)
- * - JSON vs human-readable output
+ * diff compares two files as written and checks no signature or hash; it must say so and
+ * never state something it did not check. It reports structural drift (the stored core hash
+ * or document hash differs, exit 5), counts all four kinds of finding, and with --verbose
+ * names the findings added, removed or changed by ID. It never reports "narrative drift".
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { writeFile, mkdir, rm, readFile } from 'fs/promises';
-import { join } from 'path';
-import { tmpdir } from 'os';
-import * as nacl from 'tweetnacl';
-import { sha256Hex, stableJSONStringify } from '../lib/hash.js';
-import { diffCertificates, DriftType } from '../lib/diff.js';
-import type { AnalysisCertificate } from '../lib/schema.js';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { rmSync } from 'node:fs';
+import { runCli } from './helpers/cli.js';
+import { makeKey, manifestFor, seal, tempDir, v3Cert, writeJson, type TestKey } from './helpers/fixtures.js';
 
-// ============================================================================
-// Test Fixtures
-// ============================================================================
+describe('built CLI: diff', () => {
+  let dir: string;
+  let key: TestKey;
+  let original: string;
 
-const TEST_DIR = join(tmpdir(), 'discepta-verifier-test-diff');
-
-function createTestKeyPair() {
-  const keyPair = nacl.sign.keyPair();
-  return {
-    publicKeyBase64: Buffer.from(keyPair.publicKey).toString('base64'),
-    secretKey: keyPair.secretKey,
-    keyId: 'test-key-2025-q1',
-  };
-}
-
-function signData(data: string, secretKey: Uint8Array): string {
-  const message = new TextEncoder().encode(data);
-  const signature = nacl.sign.detached(message, secretKey);
-  return Buffer.from(signature).toString('base64');
-}
-
-function createValidCertificate(
-  keyPair: ReturnType<typeof createTestKeyPair>,
-  overrides?: Partial<AnalysisCertificate>
-): AnalysisCertificate {
-  const base: Omit<AnalysisCertificate, 'verification'> = {
-    schemaVersion: 'analysis.cert.v1',
-    issuedAt: '2025-01-15T10:30:00Z',
-    analysisId: 'test-analysis-123',
-    document: {
-      documentId: 'doc-456',
-      filename: 'test.pdf',
-      documentHash: 'sha256:' + 'a'.repeat(64),
-      byteSize: 1024,
-      ingestedAt: '2025-01-15T10:00:00Z',
-    },
-    lineage: {
-      engineVersion: '1.0.0',
-      promptSetVersion: 'v1',
-      promptSetHash: 'sha256:' + 'b'.repeat(64),
-      coreSchemaVersion: 'v1',
-    },
-    hashes: {
-      coreHash: 'sha256:' + 'c'.repeat(64),
-      findingsDataHash: 'sha256:' + 'd'.repeat(64),
-      certificateRootHash: '', // Will be computed
-    },
-    findingsCore: {
-      claims: [{ id: 'C-001', type: 'claim', title: 'Test', description: 'Test desc' }],
-      assumptions: [{ id: 'A-001', type: 'assumption', title: 'Assumption', description: 'Assumed' }],
-      contradictions: [],
-      questions: [{ id: 'Q-001', type: 'question', title: 'Question', description: 'Why?' }],
-      metrics: { totalFindings: 3, riskScore: 50, criticalCount: 0 },
-    },
-    ...overrides,
-  };
-
-  // Compute root hash using CLI's method (newline-joined components)
-  const components = [
-    base.schemaVersion,
-    base.hashes.coreHash,
-    base.lineage.engineVersion,
-    base.lineage.promptSetVersion,
-    base.lineage.coreSchemaVersion,
-  ];
-  const rootHash = 'sha256:' + sha256Hex(components.join('\n'));
-  base.hashes.certificateRootHash = rootHash;
-
-  // Sign
-  const signature = signData(rootHash, keyPair.secretKey);
-
-  return {
-    ...base,
-    verification: {
-      signature: {
-        algorithm: 'eddsa_ed25519',
-        publicKeyId: keyPair.keyId,
-        signatureB64: signature,
-      },
-    },
-  } as AnalysisCertificate;
-}
-
-// ============================================================================
-// Tests
-// ============================================================================
-
-describe('diffCommand integration', () => {
-  let keyPair: ReturnType<typeof createTestKeyPair>;
-
-  beforeEach(async () => {
-    keyPair = createTestKeyPair();
-    await mkdir(TEST_DIR, { recursive: true });
+  beforeAll(() => {
+    dir = tempDir('diff-command');
+    key = makeKey('key-diff-cli');
+    original = writeJson(dir, 'original.json', seal(v3Cert(), key));
   });
 
-  afterEach(async () => {
-    try {
-      await rm(TEST_DIR, { recursive: true });
-    } catch {
-      // Ignore cleanup errors
-    }
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
   });
 
-  describe('drift detection', () => {
-    it('should return no drift for identical certificates', () => {
-      const cert = createValidCertificate(keyPair);
-      const result = diffCertificates(cert, cert);
-
-      expect(result.driftType).toBe(DriftType.None);
-      expect(result.structuralDrift).toBe(false);
-      expect(result.narrativeDrift).toBe(false);
-    });
-
-    it('should return no drift when only issuedAt differs', () => {
-      const cert1 = createValidCertificate(keyPair);
-      const cert2 = createValidCertificate(keyPair, {
-        issuedAt: '2025-02-01T00:00:00Z',
-      });
-
-      const result = diffCertificates(cert1, cert2);
-      expect(result.driftType).toBe(DriftType.None);
-    });
-
-    it('should detect structural drift when coreHash changes', () => {
-      const cert1 = createValidCertificate(keyPair);
-      const cert2 = createValidCertificate(keyPair, {
-        hashes: {
-          ...cert1.hashes,
-          coreHash: 'sha256:' + 'x'.repeat(64),
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2);
-      expect(result.driftType).toBe(DriftType.Structural);
-      expect(result.structuralDrift).toBe(true);
-      expect(result.details.coreHashChanged).toBe(true);
-    });
-
-    it('should detect structural drift when documentHash changes', () => {
-      const cert1 = createValidCertificate(keyPair);
-      const cert2 = createValidCertificate(keyPair, {
-        document: {
-          ...cert1.document,
-          documentHash: 'sha256:' + 'y'.repeat(64),
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2);
-      expect(result.driftType).toBe(DriftType.Structural);
-      expect(result.details.documentChanged).toBe(true);
-    });
-
-    it('should detect narrative drift when findings count changes but coreHash is same', () => {
-      const cert1 = createValidCertificate(keyPair);
-      const cert2 = createValidCertificate(keyPair, {
-        findingsCore: {
-          ...cert1.findingsCore,
-          claims: [], // Changed claim count
-          metrics: { totalFindings: 2, riskScore: 50, criticalCount: 0 },
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2);
-      expect(result.driftType).toBe(DriftType.Narrative);
-      expect(result.narrativeDrift).toBe(true);
-      expect(result.structuralDrift).toBe(false);
-      expect(result.details.findingsCountChanged).toBe(true);
-    });
-
-    it('should detect engine version change', () => {
-      const cert1 = createValidCertificate(keyPair);
-      const cert2 = createValidCertificate(keyPair, {
-        lineage: {
-          ...cert1.lineage,
-          engineVersion: '2.0.0',
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2);
-      expect(result.details.engineVersionChanged).toBe(true);
-    });
-
-    it('should detect prompt version change', () => {
-      const cert1 = createValidCertificate(keyPair);
-      const cert2 = createValidCertificate(keyPair, {
-        lineage: {
-          ...cert1.lineage,
-          promptSetVersion: 'v2',
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2);
-      expect(result.details.promptVersionChanged).toBe(true);
-    });
+  it('a certificate against itself: no structural drift, no finding changed (exit 0)', () => {
+    const { status, stdout } = runCli(['diff', original, original, '--verbose']);
+    expect(status).toBe(0);
+    expect(stdout).toContain('No structural drift: the stored core hashes and document hashes are the same');
+    expect(stdout).toContain('checks no signature or hash: run verify on both');
+    expect(stdout).toContain('No finding added, removed or changed');
   });
 
-  describe('findings diff (verbose mode)', () => {
-    it('should report added claims in verbose mode', () => {
-      const cert1 = createValidCertificate(keyPair);
-      const cert2 = createValidCertificate(keyPair, {
-        findingsCore: {
-          ...cert1.findingsCore,
-          claims: [
-            ...cert1.findingsCore.claims,
-            { id: 'C-002', type: 'claim', title: 'New', description: 'Added' },
-          ],
-        },
-      });
+  it("a finding's text changed under the same ID, both files sealed: structural drift naming it (exit 5)", () => {
+    const edited = v3Cert();
+    edited.findingsCore.claims[0].title = 'A different claim';
+    edited.findingsCore.claims[0].description = 'Reworded';
+    const changed = writeJson(dir, 'reworded.json', seal(edited, key));
+    // Both certificates are genuine: each verifies on its own.
+    const manifest = writeJson(dir, 'keys.json', manifestFor([{ key }]));
+    expect(runCli(['verify', original, '--manifest', manifest]).status).toBe(0);
+    expect(runCli(['verify', changed, '--manifest', manifest]).status).toBe(0);
 
-      const result = diffCertificates(cert1, cert2, true);
-      expect(result.findingsDiff).toBeDefined();
-      expect(result.findingsDiff?.addedClaims).toContain('C-002');
-    });
-
-    it('should report removed assumptions in verbose mode', () => {
-      const cert1 = createValidCertificate(keyPair);
-      const cert2 = createValidCertificate(keyPair, {
-        findingsCore: {
-          ...cert1.findingsCore,
-          assumptions: [], // Removed A-001
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2, true);
-      expect(result.findingsDiff).toBeDefined();
-      expect(result.findingsDiff?.removedAssumptions).toContain('A-001');
-    });
-
-    it('should NOT count question changes as narrative drift (questions excluded from drift)', () => {
-      const cert1 = createValidCertificate(keyPair);
-      const cert2 = createValidCertificate(keyPair, {
-        findingsCore: {
-          ...cert1.findingsCore,
-          questions: [], // Removed Q-001
-          // Note: questions are NOT included in findingsCountChanged check
-        },
-      });
-
-      const result = diffCertificates(cert1, cert2, true);
-      // Questions are NOT part of narrative drift - only claims, assumptions, contradictions
-      expect(result.driftType).toBe(DriftType.None);
-      // But removed questions should still appear in verbose findingsDiff
-      expect(result.findingsDiff?.removedQuestions).toContain('Q-001');
-    });
+    const { status, stdout } = runCli(['diff', original, changed, '--verbose']);
+    expect(status).toBe(5);
+    expect(stdout).toContain('Structural drift: the stored core hash or document hash differs');
+    expect(stdout).toContain('Changed claims (same ID, different content): C-001');
+    expect(stdout).not.toContain('No finding added, removed or changed');
+    expect(stdout).not.toContain('No individual findings changed');
   });
 
-  describe('file operations', () => {
-    it('should write and read certificate files correctly', async () => {
-      const cert = createValidCertificate(keyPair);
-      const certPath = join(TEST_DIR, 'test-cert.json');
+  it('counts questions, and names an added one (exit 5)', () => {
+    const more = v3Cert();
+    more.findingsCore.questions.push({ id: 'Q-001', type: 'question', title: 'Who signs off?' });
+    const { status, stdout } = runCli(['diff', original, writeJson(dir, 'question.json', seal(more, key)), '--verbose']);
+    expect(status).toBe(5);
+    expect(stdout).toContain('questions 0 → 1');
+    expect(stdout).toContain('Added questions: Q-001');
+  });
 
-      await writeFile(certPath, JSON.stringify(cert, null, 2));
-      const content = await readFile(certPath, 'utf-8');
-      const loaded = JSON.parse(content);
+  it('a file whose findings were edited without new hashes: no "narrative drift", and a warning that one file fails verify (exit 0)', () => {
+    const tampered = seal(v3Cert(), key);
+    tampered.findingsCore.claims.pop();
+    const path = writeJson(dir, 'claim-removed.json', tampered);
+    const { status, stdout } = runCli(['diff', original, path, '--verbose']);
+    expect(status).toBe(0);
+    expect(stdout.toLowerCase()).not.toContain('narrative');
+    expect(stdout).toContain('at least one of these files would fail verify');
+    expect(stdout).toContain('Removed claims: C-001');
+  });
 
-      expect(loaded.analysisId).toBe(cert.analysisId);
-      expect(loaded.hashes.certificateRootHash).toBe(cert.hashes.certificateRootHash);
-    });
+  it('--json carries the same result, with no narrative class', () => {
+    const { status, stdout } = runCli(['diff', original, original, '--json']);
+    expect(status).toBe(0);
+    const result = JSON.parse(stdout);
+    expect(result.driftType).toBe('none');
+    expect(result).not.toHaveProperty('narrativeDrift');
+    expect(result.counts.from).toEqual({ claims: 1, assumptions: 1, contradictions: 0, questions: 0 });
+  });
+
+  it('a file that is not a valid certificate fails (exit 2)', () => {
+    const broken = writeJson(dir, 'broken.json', { schemaVersion: 'analysis.cert.v3' });
+    expect(runCli(['diff', original, broken]).status).toBe(2);
   });
 });
