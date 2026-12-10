@@ -33,6 +33,7 @@ import {
   type PublicKeyEntry,
 } from '../lib/manifest.js';
 import { clean, printFailure, toJson } from '../lib/output.js';
+import { parseTimestamp } from '../lib/time.js';
 
 export interface KeysListOptions {
   /** Manifest file to show instead of the per-user cache. */
@@ -59,6 +60,7 @@ interface KeyView {
   fingerprint: string;
   createdAt: string;
   expiresAt?: string;
+  revokedAt?: string;
 }
 
 function keyView(key: PublicKeyEntry): KeyView {
@@ -68,6 +70,7 @@ function keyView(key: PublicKeyEntry): KeyView {
     fingerprint: publicKeyFingerprint(key.publicKeyBase64),
     createdAt: key.createdAt,
     ...(key.expiresAt !== undefined ? { expiresAt: key.expiresAt } : {}),
+    ...(key.revokedAt !== undefined ? { revokedAt: key.revokedAt } : {}),
   };
 }
 
@@ -93,6 +96,9 @@ function printKeys(keys: KeyView[]): void {
     console.log(`    Created:     ${clean(key.createdAt)}`);
     if (key.expiresAt) {
       console.log(`    Expires:     ${clean(key.expiresAt)}`);
+    }
+    if (key.revokedAt) {
+      console.log(`    Revoked:     ${clean(key.revokedAt)}`);
     }
   }
   console.log('');
@@ -168,13 +174,14 @@ export async function keysListCommand(
     const { manifest, source } = await loadManifestToList(options, globalOpts);
     const manifestHash = computeManifestHash(manifest);
 
-    // Filter expired if not showing them
-    const now = new Date();
+    // Filter expired if not showing them (the manifest's dates are validated on load)
+    const nowNs = BigInt(Date.now()) * 1_000_000n;
     let keys = manifest.keys;
     if (!options.showExpired) {
       keys = keys.filter((key) => {
-        if (!key.expiresAt) return true;
-        return new Date(key.expiresAt) > now;
+        if (key.expiresAt === undefined) return true;
+        const expires = parseTimestamp(key.expiresAt);
+        return expires === null || expires > nowNs;
       });
     }
     const views = keys.map(keyView);

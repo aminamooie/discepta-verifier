@@ -18,7 +18,16 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { checkManifestUrl, ManifestUrlError, publicKeyFingerprint, userCacheDir } from '../lib/manifest.js';
 import { runCli, runCliAsync } from './helpers/cli.js';
-import { makeKey, manifestFor, seal, tempDir, v1Cert, writeJson, type TestKey } from './helpers/fixtures.js';
+import {
+  KEY_CREATED_AT,
+  makeKey,
+  manifestFor,
+  seal,
+  tempDir,
+  v1Cert,
+  writeJson,
+  type TestKey,
+} from './helpers/fixtures.js';
 
 /** Fingerprint computed here, independently of the code under test. */
 function fingerprintOf(key: TestKey): string {
@@ -157,6 +166,7 @@ describe('built CLI: where keys come from', () => {
       keyId: 'genuine-key',
       fingerprint: fingerprintOf(genuine),
       status: 'active',
+      createdAt: KEY_CREATED_AT,
     });
   });
 

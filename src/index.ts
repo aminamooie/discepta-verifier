@@ -35,6 +35,7 @@
  *   1 - Generic or usage error
  *   2 - Schema validation failed (or "reproduce", which is not available)
  *   3 - Signature/hash verification failed
+ *   4 - Signing key not valid at issuedAt (revoked, or outside its validity window)
  *   5 - Structural drift detected
  *   7 - Key manifest unreadable or invalid
  *   9 - No key manifest available, or a network error
@@ -93,7 +94,11 @@ program
     '--manifest <file>',
     'Key manifest to trust (default: the per-user cache written by "keys pull --url")'
   )
-  .option('--strict', 'Fail on revoked keys (exit code 3)')
+  .option(
+    '--allow-revoked',
+    'Historical check: accept a revoked signing key if issuedAt is before its revokedAt ' +
+      '(a revoked key otherwise fails with exit code 4)'
+  )
   .option(
     '--check-coherence <doc>',
     'Re-extract canonical text from <doc> and verify v3 review-record coherence ' +
@@ -102,13 +107,13 @@ program
   .action(
     async (
       certificate: string,
-      options: { manifest?: string; strict?: boolean; checkCoherence?: string }
+      options: { manifest?: string; allowRevoked?: boolean; checkCoherence?: string }
     ) => {
       const globalOpts = program.opts() as GlobalOptions;
       const verifyOpts: VerifyOptions = {
         cert: certificate,
         manifest: options.manifest,
-        strict: options.strict,
+        allowRevoked: options.allowRevoked,
         checkCoherence: options.checkCoherence,
       };
       await verifyCommand(verifyOpts, globalOpts);

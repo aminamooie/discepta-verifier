@@ -48,6 +48,8 @@ are right.
    there is no manifest.
 7. Check the Ed25519 signature over the root hash with that public key
    (exit 3).
+8. Check that the key was valid when the certificate says it was issued
+   (exit 4); see [Revoked and expired keys](#revoked-and-expired-keys).
 
 Steps 3 to 5 matter because the root holds hashes, not the data behind them.
 Without them, someone could edit a finding, leave the stored hashes alone, and
@@ -73,13 +75,33 @@ the root and signature would still check out.
   records what an analysis produced. It is not a review of that analysis.
 - **Anything about the fields the signature does not cover** (see the next
   table). They can be changed without failing verification.
-- **When the certificate was signed.** `issuedAt` is what the issuer wrote, and
-  only v3 signs it. `verify` does not compare it with the key's `createdAt` or
-  `expiresAt`.
-- **That the key was trusted when it signed.** A key marked `revoked` in the
-  manifest produces a warning, and `--strict` turns that into exit 3. A key
-  marked `retiring` produces a warning in `--json` output only. Expired keys are
-  not treated differently.
+- **When the certificate was signed.** `issuedAt` is what the issuer wrote.
+  The key-validity check (step 8) compares it with the key's dates, but only
+  v3 signs it: in v1 and v2 anyone could have edited it, and the output says
+  so.
+
+### Revoked and expired keys
+
+Step 8 judges a genuine signature by a key in the manifest. Each rule below
+fails with exit 4:
+
+- A key with `status: "revoked"` fails. `--allow-revoked` accepts it for a
+  historical check: the output then reports the key as revoked, with its
+  `revokedAt` (or says the manifest gives none), never prints an unqualified
+  "verified", and in `--json` sets `verdict` to `verified_with_revoked_key`
+  instead of `verified`.
+- `issuedAt` must not be before the key's `createdAt`.
+- `issuedAt` must be before the key's `expiresAt`, when the manifest gives one.
+- With `--allow-revoked`, `issuedAt` must be before the key's `revokedAt`, when
+  the manifest gives one.
+- `issuedAt` must be a timestamp the check can compare (see the manifest
+  format under [Recipes](#recipes)).
+
+So the window is `createdAt` (inclusive) to `expiresAt` (exclusive), ending
+at `revokedAt` for a revoked key. A key that has since expired still verifies
+certificates issued inside its window: expiry stops a key from signing, not
+its old signatures from verifying. A key marked `retiring` passes, with a
+warning.
 
 ### What the signature covers
 
@@ -229,5 +251,13 @@ For anyone writing a second implementation.
   string, `sha256:` prefix included, in base64.
 - Key manifest: `{ "manifestVersion": "keys.v1", "publishedAt": ..., "keys": [...] }`.
   Each key has `keyId`, `algo` (`eddsa_ed25519`), `publicKeyBase64` (32 raw
-  bytes, base64), `createdAt`, an optional `expiresAt`, and `status`
-  (`active`, `retiring` or `revoked`).
+  bytes, base64), `createdAt`, an optional `expiresAt` (later than
+  `createdAt`), `status` (`active`, `retiring` or `revoked`), and an optional
+  `revokedAt`, allowed only with `status: "revoked"`.
+- Key fingerprint: `"sha256:"` and the lowercase hex SHA-256 of the 32 raw
+  public-key bytes.
+- Timestamps in the key-validity check (`issuedAt`, `createdAt`, `expiresAt`,
+  `revokedAt`) must be RFC 3339: `YYYY-MM-DD` (midnight UTC), or
+  `YYYY-MM-DDTHH:MM[:SS[.fraction]]` followed by `Z` or an offset such as
+  `+02:00`. A date-time without a zone is refused, because it would mean local
+  time. The fraction may have up to 9 digits, and comparisons are exact.

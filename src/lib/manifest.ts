@@ -17,6 +17,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { sha256Hex, stableJSONStringify } from './hash.js';
+import { parseTimestamp } from './time.js';
 
 // ============================================================================
 // Constants
@@ -36,9 +37,13 @@ export interface PublicKeyEntry {
   keyId: string;
   algo: 'eddsa_ed25519';
   publicKeyBase64: string;
+  /** Start of the key's validity window. */
   createdAt: string;
+  /** End of the window (exclusive), when given. */
   expiresAt?: string;
   status: KeyStatus;
+  /** When the key was revoked; allowed only with status 'revoked'. */
+  revokedAt?: string;
 }
 
 export interface KeyManifest {
@@ -164,8 +169,30 @@ export function validateManifestStructure(manifest: KeyManifest): ValidationResu
       errors.push(`${prefix}.publicKeyBase64 is required`);
     }
 
+    // Key dates bound the key's validity window, so each must be a timestamp the
+    // key-validity check can compare exactly (see time.ts).
+    let created: bigint | null = null;
     if (!key.createdAt) {
       errors.push(`${prefix}.createdAt is required`);
+    } else {
+      created = parseTimestamp(key.createdAt);
+      if (created === null) errors.push(`${prefix}.createdAt must be an RFC 3339 timestamp`);
+    }
+    if (key.expiresAt !== undefined) {
+      const expires = parseTimestamp(key.expiresAt);
+      if (expires === null) {
+        errors.push(`${prefix}.expiresAt must be an RFC 3339 timestamp`);
+      } else if (created !== null && expires <= created) {
+        errors.push(`${prefix}.expiresAt must be later than createdAt`);
+      }
+    }
+    if (key.revokedAt !== undefined) {
+      if (parseTimestamp(key.revokedAt) === null) {
+        errors.push(`${prefix}.revokedAt must be an RFC 3339 timestamp`);
+      }
+      if (key.status !== 'revoked') {
+        errors.push(`${prefix}.revokedAt is allowed only when status is 'revoked'`);
+      }
     }
 
     if (!key.status) {

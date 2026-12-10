@@ -13,6 +13,8 @@
  * 4. Load the key manifest: the file named by --manifest, else the per-user cache that
  *    `keys pull --url` writes. Never the current directory, and never the network.
  * 5. Verify Ed25519 signature
+ * 6. Check the key was valid at issuedAt: not revoked (unless --allow-revoked), and
+ *    issuedAt inside [createdAt, expiresAt) and before revokedAt (see key-validity.ts)
  *
  * Steps 3a + 3b close the gap where a tampered findingsCore embedded in
  * the certificate could pass root-hash + signature verification because the
@@ -26,6 +28,7 @@
  * - 1: Generic error
  * - 2: Schema validation failed
  * - 3: Signature/hash verification failed (incl. findingsDataHash/coreHash mismatch)
+ * - 4: Signing key not valid at issuedAt (revoked, or issuedAt outside its window)
  * - 7: Key manifest unreadable or invalid (including a --manifest file that does not exist)
  * - 9: No key manifest: no --manifest, and nothing in the per-user cache
  */
@@ -44,6 +47,7 @@ import { verifySignature } from '../lib/crypto.js';
 import { computeFindingsDataHash, computeCoreHash } from '../lib/hash.js';
 import { computeCandidateLedgerHash } from '../lib/candidate-ledger.js';
 import { checkCoherence } from '../lib/coherence.js';
+import { checkKeyValidity } from '../lib/key-validity.js';
 import { clean, printFailure, toJson } from '../lib/output.js';
 import {
   loadManifestFromFile,
@@ -58,7 +62,8 @@ import {
 
 export interface VerifyOptions {
   cert: string;
-  strict?: boolean;
+  /** Accept a revoked key for a historical check (issuedAt must precede revokedAt, if given). */
+  allowRevoked?: boolean;
   /** Path to the source document for offline coherence re-derivation (v3 only). */
   checkCoherence?: string;
   /** Key manifest file to trust (else the per-user cache). */
@@ -79,10 +84,15 @@ interface KeyReport {
   keyId: string;
   fingerprint: string;
   status: string;
+  createdAt: string;
+  expiresAt?: string;
+  revokedAt?: string;
 }
 
 interface VerifyResult {
   valid: boolean;
+  /** 'verified_with_revoked_key' only with --allow-revoked: never an unqualified pass. */
+  verdict: 'verified' | 'verified_with_revoked_key';
   analysisId: string;
   coreHash: string;
   issuedAt: string;
@@ -99,15 +109,20 @@ function keyReport(source: KeySource, key: PublicKeyEntry): KeyReport {
     keyId: key.keyId,
     fingerprint: publicKeyFingerprint(key.publicKeyBase64),
     status: key.status,
+    createdAt: key.createdAt,
+    ...(key.expiresAt !== undefined ? { expiresAt: key.expiresAt } : {}),
+    ...(key.revokedAt !== undefined ? { revokedAt: key.revokedAt } : {}),
   };
 }
 
 /** Human lines naming the manifest and the signing key, every value cleaned. */
 function keyLines(report: KeyReport): string[] {
   const from = report.source === 'manifest' ? '--manifest' : 'per-user cache, written by keys pull';
+  const until = report.expiresAt !== undefined ? `until ${clean(report.expiresAt)}` : '(no expiry given)';
   return [
     `  Keys from:   ${clean(report.path)} (${from})`,
     `  Signing key: ${clean(report.keyId)} (${clean(report.status)})`,
+    `  Key window:  from ${clean(report.createdAt)} ${until}`,
     `  Fingerprint: ${clean(report.fingerprint)}`,
     chalk.dim('  Trust rests on this fingerprint: compare it with one the issuer publishes.'),
   ];
@@ -302,27 +317,7 @@ export async function verifyCommand(
     }
     const report = keyReport(source, key);
 
-    // 6. Check key status
-    if (key.status === 'revoked') {
-      warnings.push('Certificate signed with revoked key');
-      if (!globalOpts.quiet && !globalOpts.json) {
-        console.warn(chalk.yellow('⚠️  Warning: Certificate signed with revoked key'));
-      }
-      if (options.strict) {
-        exitWithError(
-          'Certificate signed with revoked key (strict mode)',
-          null,
-          3,
-          globalOpts.json
-        );
-      }
-    }
-
-    if (key.status === 'retiring') {
-      warnings.push('Certificate signed with retiring key');
-    }
-
-    // 7. Verify signature
+    // 6. Verify signature
     const signatureValid = verifySignature(
       reconstructed,
       certificate.verification.signature.signatureB64,
@@ -331,6 +326,32 @@ export async function verifyCommand(
 
     if (!signatureValid) {
       exitWithError('Signature verification failed', { key: report }, 3, globalOpts.json);
+    }
+
+    // 7. Was the key valid when the certificate says it was issued? A revoked key fails
+    // unless --allow-revoked; issuedAt must sit inside the key's window (exit 4).
+    const validity = checkKeyValidity(key, certificate.issuedAt, options.allowRevoked === true);
+    if (!validity.ok) {
+      exitWithError(
+        validity.failure.message,
+        { reason: validity.failure.code, ...validity.failure.details, key: report },
+        4,
+        globalOpts.json
+      );
+    }
+    const signedRoot = certificate.schemaVersion === CERTIFICATE_SCHEMA_VERSION_V3;
+    if (!signedRoot) {
+      warnings.push(
+        `issuedAt is not covered by the signature in ${certificate.schemaVersion}, so the key-validity check compared the key's dates with an unsigned value`
+      );
+    }
+    if (validity.revoked) {
+      warnings.push(
+        `The signing key is revoked (revokedAt: ${validity.revokedAt ?? 'not given in the manifest'}); accepted because of --allow-revoked`
+      );
+    }
+    if (key.status === 'retiring') {
+      warnings.push('The signing key is retiring');
     }
 
     // 7b. (--check-coherence, v3 only) Offline document↔certificate coherence. The cert is
@@ -382,6 +403,7 @@ export async function verifyCommand(
     // 8. Output results
     const result: VerifyResult = {
       valid: true,
+      verdict: validity.revoked ? 'verified_with_revoked_key' : 'verified',
       analysisId: certificate.analysisId,
       coreHash: certificate.hashes.coreHash,
       issuedAt: certificate.issuedAt,
@@ -403,10 +425,17 @@ export async function verifyCommand(
       // for review-record verification. Pipeline reproducibility (LLM rerun) is
       // never proved here. See docs/certificates.md.
       // Every certificate- or manifest-derived value goes through clean().
-      console.log(chalk.green('✓ Certificate verification successful'));
+      // A revoked key accepted by --allow-revoked never gets an unqualified "verified".
+      if (validity.revoked) {
+        console.log(chalk.yellow('! Signature and hashes check out, but the signing key is revoked'));
+        console.log(`  Key revoked at: ${clean(validity.revokedAt ?? 'not given in the manifest')}`);
+        console.log(chalk.dim('  Accepted only because of --allow-revoked: this is a historical check.'));
+      } else {
+        console.log(chalk.green('✓ Certificate verification successful'));
+      }
       console.log(`  Schema:      ${clean(certificate.schemaVersion)}`);
       console.log(
-        `  Verified:    artifact integrity ` +
+        `  ${validity.revoked ? 'Checked: ' : 'Verified:'}    artifact integrity ` +
           chalk.dim('(signature + hash chain + findingsCore/lineage rederivation)')
       );
       console.log(
@@ -426,6 +455,10 @@ export async function verifyCommand(
       console.log(`    Contradictions: ${certificate.findingsCore.contradictions.length}`);
       console.log(`    Questions: ${certificate.findingsCore.questions.length}`);
       console.log(`    Risk Score: ${clean(certificate.findingsCore.metrics.riskScore)}`);
+      if (warnings.length > 0) {
+        console.log('');
+        for (const warning of warnings) console.log(chalk.yellow(`  ! ${clean(warning)}`));
+      }
     }
 
     process.exit(0);
