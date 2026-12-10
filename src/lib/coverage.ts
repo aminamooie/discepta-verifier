@@ -11,9 +11,15 @@
  * Fields are classified by their position in the parsed JSON, never by a dotted string: a
  * top-level key literally named "hashes.coreHash" is not hashes.coreHash.
  *
- * The root binds each value as text. So a value counts as covered only when it is a string,
- * number, boolean or null; an object or array at a signed position is not covered, because
- * the root would hold only "[object Object]" or the array's elements joined by commas.
+ * The root binds each value as text. verify refuses (exit 2) a certificate with an object or
+ * array, or a value of the wrong type, at a signed position (schema.ts, rootComponentErrors),
+ * so on any certificate that passes, a signed position holds a string, a number or null. As a
+ * second guard, a value counts as covered here only when it is a string, number, boolean or
+ * null.
+ *
+ * Fields not covered are split into the ones the certificate format defines (such as
+ * document.filename) and the ones a file adds; the output lists all of them, the format's
+ * own first.
  */
 
 import { LEDGER_HASHED_FIELDS } from './candidate-ledger.js';
@@ -27,6 +33,8 @@ export interface CoverageEntry {
   /** Display path, such as document.filename or candidateLedger[0].note. */
   path: string;
   value: unknown;
+  /** For entries not covered: whether the field is part of the certificate format at all. */
+  known?: boolean;
 }
 
 export interface Coverage {
@@ -90,7 +98,47 @@ const SIGNATURE_BLOCK: PathSegment[][] = [
   ['verification', 'signature', 'signatureB64'],
 ];
 
+/** Fields of the certificate format that no root binds (the issuer's own type at 5e295dc4). */
+const LEGACY_UNSIGNED_FIELDS: PathSegment[][] = [
+  ['issuedAt'],
+  ['analysisId'],
+  ['document', 'documentId'],
+  ['document', 'filename'],
+  ['document', 'documentHash'],
+  ['document', 'byteSize'],
+  ['document', 'contentType'],
+  ['document', 'ingestedAt'],
+  ['lineage', 'promptSetHash'],
+  ['lineage', 'manifestHash'],
+];
+
+const V3_UNSIGNED_FIELDS: PathSegment[][] = [
+  ['document', 'documentId'],
+  ['document', 'filename'],
+  ['document', 'contentType'],
+  ['document', 'ingestedAt'],
+  ['lineage', 'manifestHash'],
+];
+
 const ids = (paths: PathSegment[][]): Set<string> => new Set(paths.map((p) => JSON.stringify(p)));
+const KNOWN_UNSIGNED_IDS: Record<string, Set<string>> = {
+  [CERTIFICATE_SCHEMA_VERSION_V3]: ids(V3_UNSIGNED_FIELDS),
+};
+const LEGACY_KNOWN_UNSIGNED_IDS = ids([
+  ...LEGACY_UNSIGNED_FIELDS,
+  // Known to the format, but bound by the root only in v2.
+  ['lineage', 'sourceLineage', 'sourceAnalysisId'],
+  ['lineage', 'sourceLineage', 'sourceCoreHash'],
+]);
+
+/**
+ * Whether a field that is not covered is part of the certificate format (such as
+ * document.filename), rather than something added to this file that the format does not have.
+ */
+export function isKnownField(schemaVersion: unknown, segments: readonly PathSegment[]): boolean {
+  const known = KNOWN_UNSIGNED_IDS[String(schemaVersion)] ?? LEGACY_KNOWN_UNSIGNED_IDS;
+  return known.has(JSON.stringify(segments));
+}
 const SIGNED_IDS: Record<string, Set<string>> = {
   [CERTIFICATE_SCHEMA_VERSION_V2]: ids(V2_SIGNED),
   [CERTIFICATE_SCHEMA_VERSION_V3]: ids(V3_SIGNED),
@@ -184,11 +232,17 @@ export function describeCoverage(cert: Record<string, unknown>): Coverage {
       structures.add('candidateLedger');
       return;
     }
-    (kind === 'covered' ? covered : notCovered).push({ path: renderPath(segments), value });
+    if (kind === 'covered') {
+      covered.push({ path: renderPath(segments), value });
+    } else {
+      notCovered.push({ path: renderPath(segments), value, known: isKnownField(schemaVersion, segments) });
+    }
   });
 
+  // Fields of the format first, then anything else the file added, each group in file order.
+  const sortedNotCovered = [...notCovered.filter((e) => e.known), ...notCovered.filter((e) => !e.known)];
   const order: Array<'findingsCore' | 'candidateLedger'> = ['findingsCore', 'candidateLedger'];
-  return { covered, coveredStructures: order.filter((s) => structures.has(s)), notCovered };
+  return { covered, coveredStructures: order.filter((s) => structures.has(s)), notCovered: sortedNotCovered };
 }
 
 /**

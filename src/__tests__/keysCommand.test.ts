@@ -4,8 +4,8 @@
  * Key manifest management
  *
  * Tests cover the manifest library the keys commands use: loading, validation, key lookup,
- * active-key selection, manifest hashing, and ManifestSchemaError. The commands themselves
- * are tested through the built CLI in key-sources.test.ts.
+ * active-key selection, and ManifestSchemaError. The commands themselves are tested through
+ * the built CLI in key-sources.test.ts and keys-list.test.ts.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -19,7 +19,6 @@ import {
   validateManifestStructure,
   getKeyById,
   getActiveSigningKey,
-  computeManifestHash,
   ManifestSchemaError,
   type KeyManifest,
 } from '../lib/manifest.js';
@@ -129,7 +128,7 @@ describe('keys command integration', () => {
           {
             keyId: 'key-1',
             algo: 'eddsa_ed25519',
-            publicKeyBase64: 'abc',
+            publicKeyBase64: keyPair.publicKeyBase64,
             createdAt: '2025-01-01T00:00:00Z',
             status: 'invalid_status',
           },
@@ -246,73 +245,6 @@ describe('keys command integration', () => {
 
       const key = getActiveSigningKey(manifest);
       expect(key?.keyId).toBe('test-key-2025-q2'); // Newest
-    });
-  });
-
-  describe('manifest hashing', () => {
-    it('should produce deterministic hash', () => {
-      const manifest = createValidManifest(keyPair);
-
-      const hash1 = computeManifestHash(manifest);
-      const hash2 = computeManifestHash(manifest);
-
-      expect(hash1).toBe(hash2);
-    });
-
-    it('should produce sha256-prefixed hash', () => {
-      const manifest = createValidManifest(keyPair);
-      const hash = computeManifestHash(manifest);
-
-      expect(hash).toMatch(/^sha256:[0-9a-f]{64}$/);
-    });
-
-    it('should produce different hash for different keys', () => {
-      const manifest1 = createValidManifest(keyPair);
-      const keyPair2 = createTestKeyPair();
-      keyPair2.keyId = 'different-key';
-      const manifest2 = createValidManifest(keyPair2);
-
-      const hash1 = computeManifestHash(manifest1);
-      const hash2 = computeManifestHash(manifest2);
-
-      expect(hash1).not.toBe(hash2);
-    });
-
-    it('should produce same hash regardless of key array order', () => {
-      const keyPair2 = createTestKeyPair();
-      keyPair2.keyId = 'z-last-key';
-
-      const manifest1: KeyManifest = {
-        manifestVersion: 'keys.v1',
-        publishedAt: '2025-01-01T00:00:00Z',
-        keys: [
-          {
-            keyId: keyPair.keyId,
-            algo: 'eddsa_ed25519',
-            publicKeyBase64: keyPair.publicKeyBase64,
-            createdAt: '2025-01-01T00:00:00Z',
-            status: 'active',
-          },
-          {
-            keyId: keyPair2.keyId,
-            algo: 'eddsa_ed25519',
-            publicKeyBase64: keyPair2.publicKeyBase64,
-            createdAt: '2025-01-01T00:00:00Z',
-            status: 'active',
-          },
-        ],
-      };
-
-      // Reverse order
-      const manifest2: KeyManifest = {
-        ...manifest1,
-        keys: [...manifest1.keys].reverse(),
-      };
-
-      const hash1 = computeManifestHash(manifest1);
-      const hash2 = computeManifestHash(manifest2);
-
-      expect(hash1).toBe(hash2); // Order independent
     });
   });
 

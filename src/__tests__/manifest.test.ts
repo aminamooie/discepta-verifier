@@ -8,11 +8,13 @@ import {
   validateManifestStructure,
   getKeyById,
   getActiveSigningKey,
-  computeManifestHash,
   MANIFEST_SCHEMA_VERSION,
   type KeyManifest,
   type PublicKeyEntry,
 } from '../lib/manifest.js';
+
+/** A well-formed public key: canonical base64 of 32 bytes. */
+const PUBLIC_KEY = Buffer.alloc(32, 1).toString('base64');
 
 // Helper to create a valid manifest
 function createValidManifest(overrides: Partial<KeyManifest> = {}): KeyManifest {
@@ -23,7 +25,7 @@ function createValidManifest(overrides: Partial<KeyManifest> = {}): KeyManifest 
       {
         keyId: 'key-001',
         algo: 'eddsa_ed25519',
-        publicKeyBase64: 'test-key-base64',
+        publicKeyBase64: PUBLIC_KEY,
         createdAt: '2025-01-01T00:00:00Z',
         status: 'active',
       },
@@ -92,7 +94,8 @@ describe('validateManifestStructure', () => {
     });
     const result = validateManifestStructure(manifest);
     expect(result.valid).toBe(false);
-    expect(result.errors.some((e) => e.includes('keyId is required'))).toBe(true);
+    expect(result.errors).toContain('keys[0].keyId must be a non-empty string');
+    expect(result.errors.some((e) => e.startsWith('keys[0].publicKeyBase64 must be canonical base64'))).toBe(true);
   });
 
   it('validates key algo', () => {
@@ -241,37 +244,5 @@ describe('getActiveSigningKey', () => {
     });
     const key = getActiveSigningKey(manifest);
     expect(key?.keyId).toBe('new-key');
-  });
-});
-
-describe('computeManifestHash', () => {
-  it('returns sha256-prefixed hash', () => {
-    const manifest = createValidManifest();
-    const hash = computeManifestHash(manifest);
-    expect(hash).toMatch(/^sha256:[a-f0-9]{64}$/);
-  });
-
-  it('produces deterministic hash', () => {
-    const manifest = createValidManifest();
-    const hash1 = computeManifestHash(manifest);
-    const hash2 = computeManifestHash(manifest);
-    expect(hash1).toBe(hash2);
-  });
-
-  it('produces same hash regardless of key order in array', () => {
-    const manifest1 = createValidManifest({
-      keys: [
-        { keyId: 'a', algo: 'eddsa_ed25519', publicKeyBase64: 'a', createdAt: '2025-01-01T00:00:00Z', status: 'active' },
-        { keyId: 'b', algo: 'eddsa_ed25519', publicKeyBase64: 'b', createdAt: '2025-01-01T00:00:00Z', status: 'active' },
-      ],
-    });
-    const manifest2 = createValidManifest({
-      keys: [
-        { keyId: 'b', algo: 'eddsa_ed25519', publicKeyBase64: 'b', createdAt: '2025-01-01T00:00:00Z', status: 'active' },
-        { keyId: 'a', algo: 'eddsa_ed25519', publicKeyBase64: 'a', createdAt: '2025-01-01T00:00:00Z', status: 'active' },
-      ],
-    });
-
-    expect(computeManifestHash(manifest1)).toBe(computeManifestHash(manifest2));
   });
 });

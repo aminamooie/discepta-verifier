@@ -176,7 +176,16 @@ describe('manifest validation of key dates', () => {
     return JSON.stringify({
       manifestVersion: 'keys.v1',
       publishedAt: KEY_CREATED_AT,
-      keys: [{ keyId: 'k1', algo: 'eddsa_ed25519', publicKeyBase64: 'AAAA', createdAt: KEY_CREATED_AT, status: 'active', ...key }],
+      keys: [
+        {
+          keyId: 'k1',
+          algo: 'eddsa_ed25519',
+          publicKeyBase64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+          createdAt: KEY_CREATED_AT,
+          status: 'active',
+          ...key,
+        },
+      ],
     });
   }
 
@@ -247,7 +256,7 @@ describe('built CLI: revoked keys and the validity window', () => {
     const human = verify(v3Path, revoked, '--allow-revoked');
     expect(human.status).toBe(0);
     expect(human.stdout).toContain('! Signature and hashes check out, but the signing key is revoked');
-    expect(human.stdout).toContain(`Key revoked at: ${MS_AFTER_ISSUED}`);
+    expect(human.stdout).toContain(`The signing key is revoked (revokedAt: ${MS_AFTER_ISSUED})`);
     expect(human.stdout).toContain('Signing key: signing-key (revoked)');
     // Never an unqualified "verified": no success headline, no "Verified:" label.
     expect(human.stdout).not.toContain('verification successful');
@@ -264,7 +273,7 @@ describe('built CLI: revoked keys and the validity window', () => {
   it('--allow-revoked says so when the manifest gives no revocation time', () => {
     const human = verify(v3Path, manifest({ status: 'revoked' }), '--allow-revoked');
     expect(human.status).toBe(0);
-    expect(human.stdout).toContain('Key revoked at: not given in the manifest');
+    expect(human.stdout).toContain('The signing key is revoked (revokedAt: not given in the manifest)');
   });
 
   it('--allow-revoked fails a certificate issued at or after the revocation (exit 4)', () => {
@@ -306,7 +315,9 @@ describe('built CLI: revoked keys and the validity window', () => {
   it('for v1 and v2 the output says the window was compared with an unsigned issuedAt', () => {
     const { status, json } = verifyJson(v1Path, manifest({}));
     expect(status).toBe(0);
-    expect(json.warnings.join('\n')).toContain('issuedAt is not covered by the signature in analysis.cert.v1');
+    expect(json.warnings.join('\n')).toContain(
+      "analysis.cert.v1 does not sign analysisId, issuedAt or any document field, so the key-validity check compared the key's dates with an issuedAt the signature does not cover"
+    );
 
     const v3 = verifyJson(v3Path, manifest({}));
     expect(v3.json.warnings).toBeUndefined();

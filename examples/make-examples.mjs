@@ -2,7 +2,10 @@
 /**
  * Makes the example certificate, key manifest and tampered copies from document.md.
  *
- *   node examples/make-examples.mjs [output-folder]     (default: this folder)
+ *   node examples/make-examples.mjs [output-folder]
+ *
+ * Without an output folder it writes to a new temporary folder and prints its path, so the
+ * committed examples are never overwritten by accident. To replace them, name this folder.
  *
  * It creates a THROWAWAY Ed25519 keypair, signs an analysis.cert.v3 certificate for
  * document.md with it, writes the public half to keys.json and never writes the private
@@ -15,13 +18,17 @@
  */
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import nacl from 'tweetnacl';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const OUT = resolve(process.argv[2] ?? HERE);
+const OUT =
+  process.argv[2] !== undefined
+    ? resolve(process.argv[2])
+    : mkdtempSync(join(tmpdir(), 'discepta-verifier-examples-'));
 
 const KEY_ID = 'example-key-1';
 const KEY_CREATED_AT = '2026-12-01T00:00:00.000Z';
@@ -122,7 +129,9 @@ function seal(cert, secretKey) {
 // ---------------------------------------------------------------------------
 
 const documentBytes = readFileSync(join(HERE, 'document.md'));
-const documentText = documentBytes.toString('utf8');
+// The issuer's text-passthrough-v1 decoding: WHATWG UTF-8, which drops one leading byte-order
+// mark and turns invalid bytes into U+FFFD (see docs/certificates.md).
+const documentText = new TextDecoder('utf-8').decode(documentBytes);
 
 const QUOTES = {
   claim: 'The new shop will double monthly revenue within six months of opening.',

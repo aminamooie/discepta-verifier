@@ -2,13 +2,14 @@
 /**
  * Discepta Verifier CLI
  *
- * Command-line tool for verifying Discepta analysis certificates offline,
- * using Ed25519 signatures.
+ * Command-line tool for verifying, offline, the Ed25519-signed analysis
+ * certificates of Discepta, a product that stress-tests and repairs
+ * consequential documents with AI agents.
  *
  * Verification scope (see docs/certificates.md):
- *   - "verify" checks ARTIFACT INTEGRITY for analysis.cert v1, v2 and v3
- *     (signature + hash chain + findingsCore/lineage rederivation, and the
- *     embedded candidate ledger for v3). With `--check-coherence <doc>` it
+ *   - "verify" checks ARTIFACT INTEGRITY for analysis.cert v1, v2 and v3: the
+ *     signature over the root hash, and the findings, core and (v3) candidate
+ *     ledger hashes recomputed from the file. With `--check-coherence <doc>` it
  *     also checks a v3 certificate against the original document
  *     (REVIEW-RECORD COHERENCE).
  *   - "reproduce" (PIPELINE REPRODUCIBILITY) would need the original analysis
@@ -27,7 +28,8 @@
  *
  * Global Options:
  *   --json                    Output in JSON format
- *   --quiet                   Suppress non-essential output
+ *   --quiet                   Print less (verify still prints its verdict, any
+ *                             qualification, the key source and fingerprint)
  *   --no-network              Refuse network access (keys pull, keys list --url)
  *
  * Exit Codes:
@@ -69,13 +71,16 @@ program
   .name('discepta-verifier')
   .description(
     'Verify Discepta analysis certificates offline. ' +
-    'Checks ARTIFACT INTEGRITY (signature + hash chain + finding/lineage ' +
-    'rederivation). Does NOT check PIPELINE REPRODUCIBILITY — the LLM is not ' +
+    'Checks ARTIFACT INTEGRITY (the signature, and the hashes recomputed from ' +
+    'the file). Does NOT check PIPELINE REPRODUCIBILITY: the analysis is not ' +
     'rerun. See docs/certificates.md for what each claim level proves.'
   )
   .version(version)
   .option('--json', 'Output in JSON format')
-  .option('--quiet', 'Suppress non-essential output')
+  .option(
+    '--quiet',
+    'Print less: verify still prints its verdict, every qualification, where the keys came from and the fingerprint'
+  )
   .option('--no-network', 'Refuse network access (keys pull, keys list --url); verify never uses the network');
 
 // ============================================================================
@@ -85,8 +90,8 @@ program
 program
   .command('verify')
   .description(
-    'Verify a certificate file (artifact integrity: signature + hash chain + ' +
-    'findingsCore/lineage rederivation). Pipeline reproducibility is NOT ' +
+    'Verify a certificate file (artifact integrity: the signature, and the ' +
+    'hashes recomputed from the file). Pipeline reproducibility is NOT ' +
     'checked here.'
   )
   .argument('<certificate>', 'Path to certificate JSON file')
@@ -150,16 +155,17 @@ const keysCommand = program
 
 keysCommand
   .command('list')
-  .description('List the keys in the per-user cache, a manifest file or a URL, with fingerprints')
+  .description(
+    'List every key in the per-user cache, a manifest file or a URL, with its fingerprint, ' +
+      'marking expired and revoked keys'
+  )
   .option('--manifest <file>', 'Show this manifest file instead of the per-user cache')
   .option('--url <url>', 'Show the manifest at this URL instead (https; nothing is cached)')
-  .option('--show-expired', 'Include expired keys')
-  .action(async (options: { manifest?: string; url?: string; showExpired?: boolean }) => {
+  .action(async (options: { manifest?: string; url?: string }) => {
     const globalOpts = program.opts() as GlobalOptions;
     const listOpts: KeysListOptions = {
       manifest: options.manifest,
       url: options.url,
-      showExpired: options.showExpired,
     };
     await keysListCommand(listOpts, globalOpts);
   });

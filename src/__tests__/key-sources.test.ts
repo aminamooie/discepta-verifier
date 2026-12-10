@@ -1,8 +1,8 @@
 /**
  * Where keys come from: the trust anchor.
  *
- * A certificate verifies if any key in the manifest signed it, so whoever chooses the manifest
- * chooses what verifies. Keys must come only from a file the user names with --manifest, or
+ * verify checks a signature with the manifest entry whose keyId the certificate names, so whoever
+ * chooses the manifest chooses what verifies. Keys must come only from a file the user names with --manifest, or
  * from the per-user cache that only `keys pull --url` writes; never from the current directory,
  * where a downloaded folder could ship a manifest holding its own key next to a forged
  * certificate. Every run that reaches the key reports the manifest's location and the signing
@@ -189,8 +189,24 @@ describe('built CLI: where keys come from', () => {
 
     const verify = runCli(['verify', genuineCert], { cwd: tempDir('elsewhere'), env: { XDG_CACHE_HOME: cacheHome } });
     expect(verify.status).toBe(0);
-    expect(verify.stdout).toContain(`Keys from:   ${cached} (per-user cache, written by keys pull)`);
+    expect(verify.stdout).toContain(`Keys from:   ${cached} (per-user cache, pulled from ${base}/keys.json at `);
     expect(verify.stdout).toContain(`Fingerprint: ${fingerprintOf(genuine)}`);
+
+    const json = runCli(['verify', genuineCert, '--json'], { env: { XDG_CACHE_HOME: cacheHome } });
+    expect(JSON.parse(json.stdout).key.pulledFrom.url).toBe(`${base}/keys.json`);
+    const listed = runCli(['keys', 'list'], { env: { XDG_CACHE_HOME: cacheHome } });
+    expect(listed.stdout).toContain(`pulled from ${base}/keys.json at `);
+  });
+
+  it('the cache credits a URL only for the manifest keys pull wrote: a manifest put there by hand has no recorded source', async () => {
+    const cacheHome = tempDir('hand-placed');
+    expect((await runCliAsync(['keys', 'pull', '--url', `${base}/keys.json`], { env: { XDG_CACHE_HOME: cacheHome } })).status).toBe(0);
+    // Replace the pulled manifest with another valid one; the record of the pull no longer matches it.
+    writeJson(join(cacheHome, 'discepta-verifier'), 'manifest.json', manifestFor([{ key: genuine }, { key: attacker }]));
+    const verify = runCli(['verify', genuineCert], { env: { XDG_CACHE_HOME: cacheHome } });
+    expect(verify.status).toBe(0);
+    expect(verify.stdout).toContain('(per-user cache; the URL it came from is not recorded)');
+    expect(verify.stdout).not.toContain('pulled from');
   });
 
   it('without XDG_CACHE_HOME, keys pull writes ~/.cache/discepta-verifier/manifest.json', async () => {
@@ -217,10 +233,11 @@ describe('built CLI: where keys come from', () => {
     expect(stderr).toContain("required option '--url <url>'");
   });
 
-  it('keys pull refuses plain http to another host, before any network access (exit 1)', () => {
-    const { status, stderr } = runCli(['keys', 'pull', '--url', 'http://keys.example.invalid/manifest.json']);
+  it('keys pull refuses plain http to another host, before any network access and before saying it is fetching (exit 1)', () => {
+    const { status, stdout, stderr } = runCli(['keys', 'pull', '--url', 'http://keys.example.invalid/manifest.json']);
     expect(status).toBe(1);
     expect(stderr).toContain('use https://');
+    expect(stdout).not.toContain('Fetching');
   });
 
   it('keys pull: an unreachable server exits 9', async () => {
@@ -244,8 +261,10 @@ describe('built CLI: where keys come from', () => {
     expect(status).toBe(9);
   });
 
-  it('--no-network refuses keys pull and keys list --url (exit 9)', () => {
-    expect(runCli(['--no-network', 'keys', 'pull', '--url', `${base}/keys.json`]).status).toBe(9);
+  it('--no-network refuses keys pull and keys list --url (exit 9), without saying it is fetching', () => {
+    const pull = runCli(['--no-network', 'keys', 'pull', '--url', `${base}/keys.json`]);
+    expect(pull.status).toBe(9);
+    expect(pull.stdout).not.toContain('Fetching');
     expect(runCli(['keys', 'list', '--url', `${base}/keys.json`, '--no-network']).status).toBe(9);
   });
 
@@ -253,8 +272,9 @@ describe('built CLI: where keys come from', () => {
     const cacheHome = tempDir('list-cache');
     const env = { XDG_CACHE_HOME: cacheHome };
 
+    // Nothing cached: exit 9, as the README's table says for "no key manifest".
     const empty = runCli(['keys', 'list'], { env });
-    expect(empty.status).toBe(1);
+    expect(empty.status).toBe(9);
     expect(empty.stderr).toContain('keys pull --url');
 
     const fromUrl = await runCliAsync(['keys', 'list', '--url', `${base}/keys.json`, '--json'], { env });

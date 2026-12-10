@@ -2,12 +2,15 @@
  * The examples in examples/: the committed certificate, key manifest and tampered copies give
  * the exit codes the README documents; a fresh run of make-examples.mjs gives the same; the
  * committed certificate is what the generator makes from document.md (only the signature,
- * which depends on the throwaway key, differs); and no file holds the key's private half.
+ * which depends on the throwaway key, differs); `npm run examples` writes to a new temporary
+ * folder, never over the committed files; and no file holds the key's private half.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import nacl from 'tweetnacl';
 import { ROOT, runCli } from './helpers/cli.js';
@@ -100,6 +103,42 @@ describe('a fresh run of make-examples.mjs', () => {
     const freshKeys = read(dir, 'keys.json');
     freshKeys.keys[0].publicKeyBase64 = committedKeys.keys[0].publicKeyBase64;
     expect(freshKeys).toEqual(committedKeys);
+  });
+});
+
+describe('npm run examples', () => {
+  /** Every file under examples/ with the SHA-256 of its bytes. */
+  function snapshot(dir: string, base = dir): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) Object.assign(out, snapshot(path, base));
+      else out[path.slice(base.length + 1)] = createHash('sha256').update(readFileSync(path)).digest('hex');
+    }
+    return out;
+  }
+
+  it('without an output folder writes to a new temporary folder and leaves the committed examples alone', () => {
+    const script = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf-8')).scripts.examples;
+    expect(script).toBe('node examples/make-examples.mjs');
+    const before = snapshot(EXAMPLES);
+    const run = spawnSync(process.execPath, ['examples/make-examples.mjs'], { cwd: ROOT, encoding: 'utf-8' });
+    expect(run.status, run.stderr).toBe(0);
+    const written = /^Wrote the examples to (.+)$/m.exec(run.stdout)?.[1];
+    expect(written).toBeDefined();
+    try {
+      expect(written!.startsWith(join(tmpdir(), 'discepta-verifier-examples-'))).toBe(true);
+      expect(statSync(join(written!, 'certificate.json')).isFile()).toBe(true);
+      expect(snapshot(EXAMPLES)).toEqual(before);
+    } finally {
+      if (written && written.startsWith(tmpdir())) rmSync(written, { recursive: true, force: true });
+    }
+  });
+
+  it("decodes document.md as the issuer does (WHATWG UTF-8: one leading byte-order mark dropped)", () => {
+    const source = readFileSync(join(EXAMPLES, 'make-examples.mjs'), 'utf-8');
+    expect(source).toContain("const documentText = new TextDecoder('utf-8').decode(documentBytes);");
+    expect(source).not.toContain("documentBytes.toString('utf8')");
   });
 });
 

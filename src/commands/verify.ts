@@ -4,15 +4,16 @@
  * Certificate verification with full validation flow.
  *
  * Performs:
- * 1. Load certificate from file
- * 2. Validate schema structure
+ * 1. Load the certificate file and read it as strict JSON (no repeated member names, no number
+ *    too large to read; see certificate-json.ts)
+ * 2. Validate schema structure, including every value the root joins (see schema.ts)
  * 3. Reconstruct and verify root hash
  * 3a. Recompute findingsDataHash from findingsCore and compare to stored value
  * 3b. Recompute coreHash from findingsCore + lineage and compare to stored value
  * 3c. (v3) Recompute candidateLedgerHash from the embedded ledger
  * 4. Load the key manifest: the file named by --manifest, else the per-user cache that
  *    `keys pull --url` writes. Never the current directory, and never the network.
- * 5. Verify Ed25519 signature
+ * 5. Check the signature is in canonical form, then verify it (Ed25519)
  * 6. Check the key was valid at issuedAt: not revoked (unless --allow-revoked), and
  *    issuedAt inside [createdAt, expiresAt) and before revokedAt (see key-validity.ts)
  *
@@ -20,8 +21,11 @@
  * the certificate could pass root-hash + signature verification because the
  * stored hash values were never independently rederived from the data.
  *
- * Every run that reaches the key reports where the manifest came from and the signing
- * key's fingerprint, so the user can compare it with a fingerprint the issuer publishes.
+ * Every run that reaches the key check reports where the manifest came from and the signing
+ * key's fingerprint, so the user can compare it with a fingerprint the issuer publishes. A
+ * pass with a qualification (a revoked key accepted by --allow-revoked, a v1 or v2
+ * certificate's unsigned fields, a claim this verifier does not check) says so first, even
+ * with --quiet.
  *
  * Exit Codes:
  * - 0: Success
@@ -40,10 +44,12 @@ import {
   validateCertificateStructure,
   reconstructRootHash,
   CERTIFICATE_SCHEMA_VERSION_V3,
+  CLAIM_LEVEL_PIPELINE_REPRODUCIBLE,
   type AnyAnalysisCertificate,
   type AnalysisCertificateV3,
 } from '../lib/schema.js';
-import { verifySignature } from '../lib/crypto.js';
+import { parseCertificateJson } from '../lib/certificate-json.js';
+import { signatureEncodingProblem, verifySignature } from '../lib/crypto.js';
 import { computeFindingsDataHash, computeCoreHash } from '../lib/hash.js';
 import { computeCandidateLedgerHash } from '../lib/candidate-ledger.js';
 import { checkCoherence } from '../lib/coherence.js';
@@ -59,6 +65,7 @@ import {
   type KeyManifest,
   type KeySource,
   type PublicKeyEntry,
+  type PulledFrom,
 } from '../lib/manifest.js';
 
 export interface VerifyOptions {
@@ -82,6 +89,8 @@ export interface GlobalOptions {
 interface KeyReport {
   source: KeySource['kind'];
   path: string;
+  /** For the cache: the URL `keys pull` fetched it from, when recorded. */
+  pulledFrom?: PulledFrom;
   keyId: string;
   fingerprint: string;
   status: string;
@@ -103,15 +112,19 @@ interface VerifyResult {
   /** Everything else, which could have been changed after signing (dotted paths). */
   notCoveredBySignature: Record<string, unknown>;
   key: KeyReport;
+  /** Qualifications of the pass, in the order the human output prints them. */
   warnings?: string[];
   /** true when --check-coherence ran and passed (v3 review-record coherence). */
   coherenceChecked?: boolean;
+  /** The document --check-coherence compared the certificate with. */
+  coherenceDocument?: string;
 }
 
 function keyReport(source: KeySource, key: PublicKeyEntry): KeyReport {
   return {
     source: source.kind,
     path: source.location,
+    ...(source.pulledFrom ? { pulledFrom: source.pulledFrom } : {}),
     keyId: key.keyId,
     fingerprint: publicKeyFingerprint(key.publicKeyBase64),
     status: key.status,
@@ -121,12 +134,24 @@ function keyReport(source: KeySource, key: PublicKeyEntry): KeyReport {
   };
 }
 
+/** Where the keys came from, as one human line. */
+function keySourceLine(report: KeyReport): string {
+  let from: string;
+  if (report.source === 'manifest') {
+    from = '--manifest';
+  } else if (report.pulledFrom) {
+    from = `per-user cache, pulled from ${clean(report.pulledFrom.url)} at ${clean(report.pulledFrom.fetchedAt)}`;
+  } else {
+    from = 'per-user cache; the URL it came from is not recorded';
+  }
+  return `  Keys from:   ${clean(report.path)} (${from})`;
+}
+
 /** Human lines naming the manifest and the signing key, every value cleaned. */
 function keyLines(report: KeyReport): string[] {
-  const from = report.source === 'manifest' ? '--manifest' : 'per-user cache, written by keys pull';
   const until = report.expiresAt !== undefined ? `until ${clean(report.expiresAt)}` : '(no expiry given)';
   return [
-    `  Keys from:   ${clean(report.path)} (${from})`,
+    keySourceLine(report),
     `  Signing key: ${clean(report.keyId)} (${clean(report.status)})`,
     `  Key window:  from ${clean(report.createdAt)} ${until}`,
     `  Fingerprint: ${clean(report.fingerprint)}`,
@@ -134,7 +159,6 @@ function keyLines(report: KeyReport): string[] {
   ];
 }
 
-const MAX_LISTED = 100;
 const MAX_VALUE_CHARS = 200;
 
 function displayValue(value: unknown): string {
@@ -144,7 +168,15 @@ function displayValue(value: unknown): string {
     : text;
 }
 
-/** Human lines for what the signature covers and what it does not, every value cleaned. */
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/**
+ * Human lines for what the signature covers and what it does not, every value cleaned. The
+ * fields not covered are all listed, never cut: their count first, then the fields of the
+ * certificate format, then any field the format does not have.
+ */
 function coverageLines(coverage: Coverage, certificate: AnyAnalysisCertificate): string[] {
   const findings = certificate.findingsCore;
   const covered: Array<[string, string]> = coverage.covered.map((e) => [clean(e.path), clean(displayValue(e.value))]);
@@ -160,14 +192,19 @@ function coverageLines(coverage: Coverage, certificate: AnyAnalysisCertificate):
     const rows = (certificate as AnalysisCertificateV3).candidateLedger.length;
     covered.push(['candidateLedger', `15 fields of each of its ${rows} rows, as a set (row order is not covered)`]);
   }
-  const notCovered: Array<[string, string]> = coverage.notCovered
-    .slice(0, MAX_LISTED)
-    .map((e) => [clean(e.path), clean(displayValue(e.value))]);
-  const width = Math.min(36, Math.max(0, ...[...covered, ...notCovered].map(([path]) => path.length)));
+  const entry = (e: Coverage['notCovered'][number]): [string, string] => [clean(e.path), clean(displayValue(e.value))];
+  const known = coverage.notCovered.filter((e) => e.known).map(entry);
+  const extra = coverage.notCovered.filter((e) => !e.known).map(entry);
+  const width = Math.min(36, Math.max(0, ...[...covered, ...known, ...extra].map(([path]) => path.length)));
   const line = ([path, value]: [string, string]) => `    ${path.padEnd(width)}  ${value}`;
 
   const lines = ['  Covered by the signature:', ...covered.map(line), ''];
-  lines.push(chalk.yellow('  Not covered by the signature (could have been changed after signing):'));
+  lines.push(
+    chalk.yellow(
+      `  Not covered by the signature (could have been changed after signing): ` +
+        plural(coverage.notCovered.length, 'field', 'fields')
+    )
+  );
   if (certificate.schemaVersion !== CERTIFICATE_SCHEMA_VERSION_V3) {
     lines.push(
       chalk.dim(
@@ -176,10 +213,10 @@ function coverageLines(coverage: Coverage, certificate: AnyAnalysisCertificate):
       )
     );
   }
-  if (notCovered.length === 0) lines.push('    (nothing)');
-  lines.push(...notCovered.map(line));
-  if (coverage.notCovered.length > MAX_LISTED) {
-    lines.push(`    ... and ${coverage.notCovered.length - MAX_LISTED} more (see --json)`);
+  lines.push(...known.map(line));
+  if (extra.length > 0) {
+    lines.push(`    Not part of the certificate format: ${plural(extra.length, 'field', 'fields')}`);
+    lines.push(...extra.map(line));
   }
   return lines;
 }
@@ -222,7 +259,14 @@ async function loadKeyManifest(
     exitWithError(`Failed to load the cached key manifest: ${cachePath}`, error, 7, globalOpts.json);
   }
   if (cached) {
-    return { manifest: cached.manifest, source: { kind: 'cache', location: cached.path } };
+    return {
+      manifest: cached.manifest,
+      source: {
+        kind: 'cache',
+        location: cached.path,
+        ...(cached.pulledFrom ? { pulledFrom: cached.pulledFrom } : {}),
+      },
+    };
   }
 
   exitWithError(
@@ -240,8 +284,6 @@ export async function verifyCommand(
   options: VerifyOptions,
   globalOpts: GlobalOptions
 ): Promise<void> {
-  const warnings: string[] = [];
-
   try {
     // 1. Load certificate
     let certContent: string;
@@ -258,7 +300,7 @@ export async function verifyCommand(
 
     let certificate: AnyAnalysisCertificate;
     try {
-      certificate = JSON.parse(certContent);
+      certificate = parseCertificateJson(certContent) as AnyAnalysisCertificate;
     } catch (error) {
       exitWithError('Failed to parse certificate JSON', error, 2, globalOpts.json);
     }
@@ -326,7 +368,7 @@ export async function verifyCommand(
 
     // 3c. (v3 only) Recompute candidateLedgerHash from the EMBEDDED ledger and compare to
     // the bound value. The root binds candidateLedgerHash (a STRING), not the rows — the
-    // signature (step 7) proves that bound hash authentic — so a verifier must also confirm
+    // signature (step 5) proves that bound hash authentic — so a verifier must also confirm
     // the embedded audit ledger actually hashes to that commitment, else the embed is
     // forgeable. Wrapped so a malformed embed yields a clean exit-3 verdict, never a crash.
     // The issuer's own verification performs the same recompute.
@@ -359,7 +401,7 @@ export async function verifyCommand(
     // 4. Load key manifest
     const { manifest, source } = await loadKeyManifest(options, globalOpts);
 
-    // 5. Get public key
+    // 4a. Get the public key the certificate names
     const keyId = certificate.verification.signature.publicKeyId;
     const key = getKeyById(manifest, keyId);
 
@@ -373,18 +415,24 @@ export async function verifyCommand(
     }
     const report = keyReport(source, key);
 
-    // 6. Verify signature
-    const signatureValid = verifySignature(
-      reconstructed,
-      certificate.verification.signature.signatureB64,
-      key.publicKeyBase64
-    );
-
-    if (!signatureValid) {
+    // 5. Verify the signature. Only its one canonical encoding is accepted: a signature that
+    // decodes to the same bytes from other text, or whose S is not below the group order,
+    // fails here rather than passing as a second form of the same signature.
+    const signatureB64 = certificate.verification.signature.signatureB64;
+    const encodingProblem = signatureEncodingProblem(signatureB64);
+    if (encodingProblem !== null) {
+      exitWithError(
+        `Signature is not in canonical form: ${encodingProblem}`,
+        { key: report },
+        3,
+        globalOpts.json
+      );
+    }
+    if (!verifySignature(reconstructed, signatureB64, key.publicKeyBase64)) {
       exitWithError('Signature verification failed', { key: report }, 3, globalOpts.json);
     }
 
-    // 7. Was the key valid when the certificate says it was issued? A revoked key fails
+    // 6. Was the key valid when the certificate says it was issued? A revoked key fails
     // unless --allow-revoked; issuedAt must sit inside the key's window (exit 4).
     const validity = checkKeyValidity(key, certificate.issuedAt, options.allowRevoked === true);
     if (!validity.ok) {
@@ -395,30 +443,17 @@ export async function verifyCommand(
         globalOpts.json
       );
     }
-    const signedRoot = certificate.schemaVersion === CERTIFICATE_SCHEMA_VERSION_V3;
-    if (!signedRoot) {
-      warnings.push(
-        `issuedAt is not covered by the signature in ${certificate.schemaVersion}, so the key-validity check compared the key's dates with an unsigned value`
-      );
-    }
-    if (validity.revoked) {
-      warnings.push(
-        `The signing key is revoked (revokedAt: ${validity.revokedAt ?? 'not given in the manifest'}); accepted because of --allow-revoked`
-      );
-    }
-    if (key.status === 'retiring') {
-      warnings.push('The signing key is retiring');
-    }
 
-    // 7b. (--check-coherence, v3 only) Offline document↔certificate coherence. The cert is
+    // 6a. (--check-coherence, v3 only) Offline document↔certificate coherence. The cert is
     // verified (root + hashes + embed + signature) at this point; coherence additionally
-    // proves the certified canonical text + evidence spans match a SUPPLIED document.
+    // proves the certified canonical text + evidence spans match a SUPPLIED document. Every
+    // failure from here on still reports the signing key, as a pass does.
     let coherenceChecked = false;
     if (options.checkCoherence) {
       if (certificate.schemaVersion !== CERTIFICATE_SCHEMA_VERSION_V3) {
         exitWithError(
           '--check-coherence requires an analysis.cert.v3 certificate',
-          { schemaVersion: certificate.schemaVersion },
+          { schemaVersion: certificate.schemaVersion, key: report },
           1,
           globalOpts.json
         );
@@ -430,30 +465,60 @@ export async function verifyCommand(
       if (v3cert.document.textExtractorVersion !== 'text-passthrough-v1') {
         exitWithError(
           `--check-coherence supports only 'text-passthrough-v1' sources (got '${v3cert.document.textExtractorVersion}'); binary PDF/DOCX sources are not supported`,
-          { textExtractorVersion: v3cert.document.textExtractorVersion },
+          { textExtractorVersion: v3cert.document.textExtractorVersion, key: report },
           1,
           globalOpts.json
         );
       }
       // Read the ORIGINAL document BYTES (not decoded text) so coherence can verify
-      // documentHash + byteSize against the raw bytes, then decode UTF-8 internally for
-      // the canonicalTextHash + span checks (no normalization).
+      // documentHash + byteSize against the raw bytes, then decode them as the issuer does
+      // for the canonicalTextHash + span checks.
       let documentBytes: Buffer;
       try {
         documentBytes = await readFile(options.checkCoherence);
       } catch (error) {
         exitWithError(
           `Failed to read coherence document: ${options.checkCoherence}`,
-          error,
+          { error: error instanceof Error ? error.message : String(error), key: report },
           1,
           globalOpts.json
         );
       }
       const coherence = checkCoherence(documentBytes, v3cert);
       if (!coherence.coherent) {
-        exitWithError(coherence.error ?? 'Coherence check failed', coherence.details ?? null, 3, globalOpts.json);
+        const details =
+          coherence.details !== null && typeof coherence.details === 'object'
+            ? { ...(coherence.details as Record<string, unknown>), key: report }
+            : { key: report };
+        exitWithError(coherence.error ?? 'Coherence check failed', details, 3, globalOpts.json);
       }
       coherenceChecked = true;
+    }
+
+    // 7. Qualifications of the pass, said first in every output mode.
+    const isV3 = certificate.schemaVersion === CERTIFICATE_SCHEMA_VERSION_V3;
+    const legacyGap = `${certificate.schemaVersion} does not sign analysisId, issuedAt or any document field`;
+    const warnings: string[] = [];
+    if (validity.revoked) {
+      warnings.push(
+        `The signing key is revoked (revokedAt: ${validity.revokedAt ?? 'not given in the manifest'}); ` +
+          'accepted only because of --allow-revoked, as a historical check. It cannot tell a genuine old ' +
+          'certificate from one signed after the revocation with a stolen key and a backdated issuedAt, ' +
+          "because issuedAt is the signer's word"
+      );
+    }
+    if (!isV3) {
+      warnings.push(
+        `${legacyGap}, so the key-validity check compared the key's dates with an issuedAt the signature does not cover`
+      );
+    }
+    if (key.status === 'retiring') {
+      warnings.push('The signing key is retiring');
+    }
+    if (isV3 && (certificate as AnalysisCertificateV3).claimLevel === CLAIM_LEVEL_PIPELINE_REPRODUCIBLE) {
+      warnings.push(
+        'claimLevel pipeline_reproducible is the issuer\'s claim, and this verifier does not check it: nothing here reruns the analysis'
+      );
     }
 
     // 8. Output results
@@ -477,44 +542,66 @@ export async function verifyCommand(
     }
     if (coherenceChecked) {
       result.coherenceChecked = true;
+      result.coherenceDocument = resolve(options.checkCoherence as string);
     }
 
+    // A pass sets the exit code and returns rather than calling process.exit, so a long
+    // listing written to a pipe is never cut short.
     if (globalOpts.json) {
       console.log(toJson(result));
-    } else if (!globalOpts.quiet) {
-      // Scope what this CLI run actually proved: "artifact integrity" for every
-      // version; v3 adds an explicit claimLevel and the --check-coherence flag
-      // for review-record verification. Pipeline reproducibility (LLM rerun) is
-      // never proved here. See docs/certificates.md.
-      // Every certificate- or manifest-derived value goes through clean().
-      // A revoked key accepted by --allow-revoked never gets an unqualified "verified".
-      if (validity.revoked) {
-        console.log(chalk.yellow('! Signature and hashes check out, but the signing key is revoked'));
-        console.log(`  Key revoked at: ${clean(validity.revokedAt ?? 'not given in the manifest')}`);
-        console.log(chalk.dim('  Accepted only because of --allow-revoked: this is a historical check.'));
-      } else {
-        console.log(chalk.green('✓ Certificate verification successful'));
-      }
-      console.log(`  Schema:      ${clean(certificate.schemaVersion)}`);
-      console.log(
-        `  ${validity.revoked ? 'Checked: ' : 'Verified:'}    artifact integrity ` +
-          chalk.dim('(signature + hash chain + findingsCore/lineage rederivation)')
-      );
-      console.log(
-        `  Not verified: pipeline reproducibility ` +
-          chalk.dim('(the LLM was not rerun — see docs/certificates.md)')
-      );
-      console.log('');
-      for (const line of keyLines(report)) console.log(line);
-      console.log('');
-      for (const line of coverageLines(coverage, certificate)) console.log(line);
-      if (warnings.length > 0) {
-        console.log('');
-        for (const warning of warnings) console.log(chalk.yellow(`  ! ${clean(warning)}`));
-      }
+      process.exitCode = 0;
+      return;
     }
 
-    process.exit(0);
+    // Human output. Every certificate- or manifest-derived value goes through clean(). A pass
+    // with a qualification never gets an unqualified headline, and --quiet still prints the
+    // headline, every qualification, the coherence result, where the keys came from and the
+    // fingerprint: it leaves out only the field lists.
+    if (validity.revoked) {
+      console.log(chalk.yellow('! Signature and hashes check out, but the signing key is revoked'));
+    } else if (!isV3) {
+      console.log(chalk.yellow(`! Signature and hashes check out, but ${clean(legacyGap)}`));
+    } else {
+      console.log(chalk.green('✓ Certificate verification successful'));
+    }
+    for (const warning of warnings) console.log(chalk.yellow(`  ! ${clean(warning)}`));
+    // A revoked key accepted by --allow-revoked never gets an unqualified "Verified:" label.
+    const checkedLabel = validity.revoked ? 'Checked:     ' : 'Verified:    ';
+    const coherenceLine = coherenceChecked
+      ? `  ${checkedLabel} review-record coherence against ${clean(resolve(options.checkCoherence as string))}`
+      : null;
+
+    if (globalOpts.quiet) {
+      if (coherenceLine) console.log(coherenceLine);
+      console.log(keySourceLine(report));
+      console.log(`  Fingerprint: ${clean(report.fingerprint)}`);
+      process.exitCode = 0;
+      return;
+    }
+
+    // Scope what this CLI run actually proved: "artifact integrity" for every version; v3
+    // adds an explicit claimLevel and the --check-coherence flag for review-record
+    // verification. Pipeline reproducibility is never proved here. See docs/certificates.md.
+    console.log(`  Schema:       ${clean(certificate.schemaVersion)}`);
+    console.log(
+      `  ${checkedLabel} artifact integrity ` +
+        chalk.dim(
+          isV3
+            ? '(the signature over the root, and the findings, core and ledger hashes recomputed from this file)'
+            : '(the signature over the root, and the findings and core hashes recomputed from this file)'
+        )
+    );
+    if (coherenceLine) console.log(coherenceLine);
+    console.log(
+      '  Not verified: pipeline reproducibility ' +
+        chalk.dim('(the analysis was not rerun; see docs/certificates.md)')
+    );
+    console.log('');
+    for (const line of keyLines(report)) console.log(line);
+    console.log('');
+    for (const line of coverageLines(coverage, certificate)) console.log(line);
+
+    process.exitCode = 0;
   } catch (error) {
     exitWithError('Verification failed', error, 1, globalOpts.json);
   }

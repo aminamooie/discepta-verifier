@@ -3,20 +3,25 @@
  *
  * Loads, validates, and queries the public key manifest.
  *
- * The manifest is the trust anchor: a certificate verifies if it is signed by any key the
- * manifest lists. Keys therefore come from exactly two places, and never from the current
+ * The manifest is the trust anchor: `verify` checks a certificate's signature with the
+ * manifest entry whose keyId the certificate names, so whoever picks the manifest picks what
+ * verifies. Keys therefore come from exactly two places, and never from the current
  * directory, where a downloaded folder could ship its own keys:
  *   1. a manifest file the user names with --manifest, or
  *   2. the per-user cache, which only `keys pull --url` writes:
  *      $XDG_CACHE_HOME/discepta-verifier/manifest.json when XDG_CACHE_HOME is an absolute
  *      path, else ~/.cache/discepta-verifier/manifest.json.
+ *
+ * A manifest must not contradict itself: each keyId and each public key may appear once.
  */
 
 import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { sha256Hex, stableJSONStringify } from './hash.js';
+import { decodeCanonicalBase64 } from './crypto.js';
+import { sha256Hex } from './hash.js';
+import { parseStrictJson } from './strict-json.js';
 import { parseTimestamp } from './time.js';
 
 // ============================================================================
@@ -26,6 +31,9 @@ import { parseTimestamp } from './time.js';
 export const MANIFEST_SCHEMA_VERSION = 'keys.v1' as const;
 export const CACHE_APP_DIR = 'discepta-verifier';
 export const FETCH_TIMEOUT_MS = 30_000;
+
+/** The file, next to the cached manifest, in which `keys pull` records where it came from. */
+export const CACHE_SOURCE_FILE = 'manifest-source.json';
 
 // ============================================================================
 // Types
@@ -76,11 +84,22 @@ export class ManifestUrlError extends Error {
   }
 }
 
+/** Where `keys pull` fetched the cached manifest from, and when. */
+export interface PulledFrom {
+  url: string;
+  fetchedAt: string;
+}
+
 /** Where a manifest was loaded from, for the output. */
 export interface KeySource {
   kind: 'manifest' | 'cache' | 'url';
   /** Absolute file path, or the URL for kind 'url'. */
   location: string;
+  /**
+   * For the cache: the URL `keys pull` fetched it from, when the cache records one for
+   * exactly this manifest file.
+   */
+  pulledFrom?: PulledFrom;
 }
 
 // ============================================================================
@@ -121,24 +140,28 @@ export function publicKeyFingerprint(publicKeyBase64: string): string {
 
 const VALID_KEY_STATUSES: KeyStatus[] = ['active', 'retiring', 'revoked'];
 
-/**
- * Validate manifest structure.
- */
-export function validateManifestStructure(manifest: KeyManifest): ValidationResult {
-  const errors: string[] = [];
+/** A timestamp the key-validity check can compare, or null (see time.ts). */
+function timestampOf(value: unknown): bigint | null {
+  return typeof value === 'string' ? parseTimestamp(value) : null;
+}
 
-  // Check that manifest is an object
-  if (typeof manifest !== 'object' || manifest === null) {
+/**
+ * Validate manifest structure: the version, and for every key a non-empty string keyId, the
+ * algorithm, a public key in canonical base64 of exactly 32 bytes, comparable dates and a
+ * known status. A manifest that lists the same keyId or the same public key twice contradicts
+ * itself (one entry could say active and the other revoked), so it is invalid.
+ */
+export function validateManifestStructure(input: unknown): ValidationResult {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
     return { valid: false, errors: ['manifest must be an object'] };
   }
+  const manifest = input as Record<string, unknown>;
+  const errors: string[] = [];
 
-  // Check required top-level fields
   if (!manifest.manifestVersion) {
     errors.push('manifestVersion is required');
   } else if (manifest.manifestVersion !== MANIFEST_SCHEMA_VERSION) {
-    errors.push(
-      `manifestVersion must be '${MANIFEST_SCHEMA_VERSION}', got '${manifest.manifestVersion}'`
-    );
+    errors.push(`manifestVersion must be '${MANIFEST_SCHEMA_VERSION}', got '${String(manifest.manifestVersion)}'`);
   }
 
   if (!manifest.publishedAt) {
@@ -150,23 +173,50 @@ export function validateManifestStructure(manifest: KeyManifest): ValidationResu
     return { valid: false, errors };
   }
 
-  // Validate each key entry
-  for (let i = 0; i < manifest.keys.length; i++) {
-    const key = manifest.keys[i];
+  const firstWithKeyId = new Map<string, number>();
+  const firstWithPublicKey = new Map<string, number>();
+  manifest.keys.forEach((entry: unknown, i: number) => {
     const prefix = `keys[${i}]`;
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      errors.push(`${prefix} must be an object`);
+      return;
+    }
+    const key = entry as Record<string, unknown>;
 
-    if (!key.keyId) {
-      errors.push(`${prefix}.keyId is required`);
+    if (typeof key.keyId !== 'string' || key.keyId === '') {
+      errors.push(`${prefix}.keyId must be a non-empty string`);
+    } else {
+      const first = firstWithKeyId.get(key.keyId);
+      if (first === undefined) {
+        firstWithKeyId.set(key.keyId, i);
+      } else {
+        errors.push(`${prefix}.keyId repeats keys[${first}].keyId: a manifest must list each keyId once`);
+      }
     }
 
     if (!key.algo) {
       errors.push(`${prefix}.algo is required`);
     } else if (key.algo !== 'eddsa_ed25519') {
-      errors.push(`${prefix}.algo must be 'eddsa_ed25519', got '${key.algo}'`);
+      errors.push(`${prefix}.algo must be 'eddsa_ed25519', got '${String(key.algo)}'`);
     }
 
-    if (!key.publicKeyBase64) {
+    if (key.publicKeyBase64 === undefined || key.publicKeyBase64 === null || key.publicKeyBase64 === '') {
       errors.push(`${prefix}.publicKeyBase64 is required`);
+    } else {
+      const publicKey = decodeCanonicalBase64(key.publicKeyBase64, 32);
+      if (publicKey === null) {
+        errors.push(
+          `${prefix}.publicKeyBase64 must be canonical base64 (standard alphabet, padded) of a 32-byte Ed25519 public key`
+        );
+      } else {
+        const bytes = Buffer.from(publicKey).toString('hex');
+        const first = firstWithPublicKey.get(bytes);
+        if (first === undefined) {
+          firstWithPublicKey.set(bytes, i);
+        } else {
+          errors.push(`${prefix} has the same public key as keys[${first}]: a manifest must list each key once`);
+        }
+      }
     }
 
     // Key dates bound the key's validity window, so each must be a timestamp the
@@ -175,11 +225,11 @@ export function validateManifestStructure(manifest: KeyManifest): ValidationResu
     if (!key.createdAt) {
       errors.push(`${prefix}.createdAt is required`);
     } else {
-      created = parseTimestamp(key.createdAt);
+      created = timestampOf(key.createdAt);
       if (created === null) errors.push(`${prefix}.createdAt must be an RFC 3339 timestamp`);
     }
     if (key.expiresAt !== undefined) {
-      const expires = parseTimestamp(key.expiresAt);
+      const expires = timestampOf(key.expiresAt);
       if (expires === null) {
         errors.push(`${prefix}.expiresAt must be an RFC 3339 timestamp`);
       } else if (created !== null && expires <= created) {
@@ -187,7 +237,7 @@ export function validateManifestStructure(manifest: KeyManifest): ValidationResu
       }
     }
     if (key.revokedAt !== undefined) {
-      if (parseTimestamp(key.revokedAt) === null) {
+      if (timestampOf(key.revokedAt) === null) {
         errors.push(`${prefix}.revokedAt must be an RFC 3339 timestamp`);
       }
       if (key.status !== 'revoked') {
@@ -197,12 +247,10 @@ export function validateManifestStructure(manifest: KeyManifest): ValidationResu
 
     if (!key.status) {
       errors.push(`${prefix}.status is required`);
-    } else if (!VALID_KEY_STATUSES.includes(key.status)) {
-      errors.push(
-        `${prefix}.status must be one of [${VALID_KEY_STATUSES.join(', ')}], got '${key.status}'`
-      );
+    } else if (!VALID_KEY_STATUSES.includes(key.status as KeyStatus)) {
+      errors.push(`${prefix}.status must be one of [${VALID_KEY_STATUSES.join(', ')}], got '${String(key.status)}'`);
     }
-  }
+  });
 
   return { valid: errors.length === 0, errors };
 }
@@ -212,25 +260,26 @@ export function validateManifestStructure(manifest: KeyManifest): ValidationResu
 // ============================================================================
 
 /**
- * Load and validate a key manifest from JSON string.
- * Throws ManifestSchemaError for JSON parse or validation failures.
+ * Load and validate a key manifest from its JSON text, read strictly (see strict-json.ts: no
+ * repeated member names, no number too large to read). Throws ManifestSchemaError for parse
+ * or validation failures.
  */
 export function loadManifest(source: string): KeyManifest {
-  let manifest: KeyManifest;
-
+  let manifest: unknown;
   try {
-    manifest = JSON.parse(source);
+    manifest = parseStrictJson(source).value;
   } catch (error) {
-    throw new ManifestSchemaError(`Failed to parse manifest JSON: ${error}`);
+    throw new ManifestSchemaError(
+      `Failed to parse manifest JSON: ${error instanceof Error ? error.message : String(error)}`
+    );
   }
 
-  // Validate structure
   const validation = validateManifestStructure(manifest);
   if (!validation.valid) {
     throw new ManifestSchemaError(`Invalid manifest structure: ${validation.errors.join(', ')}`);
   }
 
-  return manifest;
+  return manifest as KeyManifest;
 }
 
 /**
@@ -281,12 +330,33 @@ export async function loadManifestFromUrl(raw: string): Promise<KeyManifest> {
 }
 
 /**
+ * Where `keys pull` fetched this exact cached manifest from, or undefined. The record counts
+ * only if it names the SHA-256 of the manifest file as it is now, so a manifest put in the
+ * cache any other way is never credited to a URL.
+ */
+async function readPulledFrom(cacheDir: string, manifestText: string): Promise<PulledFrom | undefined> {
+  try {
+    const record = JSON.parse(await readFile(join(cacheDir, CACHE_SOURCE_FILE), 'utf-8')) as Record<string, unknown>;
+    if (
+      record.manifestSha256 === sha256Hex(manifestText) &&
+      typeof record.url === 'string' &&
+      typeof record.fetchedAt === 'string'
+    ) {
+      return { url: record.url, fetchedAt: record.fetchedAt };
+    }
+  } catch {
+    // No record, or one this version cannot read: the source is unknown.
+  }
+  return undefined;
+}
+
+/**
  * Load the manifest from the per-user cache. Returns null only when there is no cached
  * manifest; a cached manifest that is invalid throws ManifestSchemaError.
  */
 export async function loadManifestFromCache(
   env: NodeJS.ProcessEnv = process.env
-): Promise<{ manifest: KeyManifest; path: string } | null> {
+): Promise<{ manifest: KeyManifest; path: string; pulledFrom?: PulledFrom } | null> {
   const path = cachedManifestPath(env);
   let content: string;
   try {
@@ -295,7 +365,9 @@ export async function loadManifestFromCache(
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
-  return { manifest: loadManifest(content), path };
+  const manifest = loadManifest(content);
+  const pulledFrom = await readPulledFrom(userCacheDir(env), content);
+  return { manifest, path, ...(pulledFrom ? { pulledFrom } : {}) };
 }
 
 // ============================================================================
@@ -351,12 +423,14 @@ export function getActiveSigningKey(manifest: KeyManifest): PublicKeyEntry | nul
 
 /**
  * Write a manifest to the per-user cache (readable and writable by this user only), with a
- * timestamped archive copy. Only `keys pull --url` calls this.
+ * timestamped archive copy, and record the URL it came from. Only `keys pull --url` calls
+ * this.
  */
 export async function cacheManifest(
   manifest: KeyManifest,
+  sourceUrl: string,
   env: NodeJS.ProcessEnv = process.env
-): Promise<string> {
+): Promise<{ path: string; pulledFrom: PulledFrom }> {
   const cacheDir = userCacheDir(env);
   await mkdir(cacheDir, { recursive: true, mode: 0o700 });
 
@@ -367,24 +441,17 @@ export async function cacheManifest(
   await writeFile(currentPath, manifestJson, { encoding: 'utf-8', mode: 0o600 });
 
   // Write timestamped archive
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const archivePath = join(cacheDir, `manifest-${timestamp}.json`);
+  const fetchedAt = new Date().toISOString();
+  const archivePath = join(cacheDir, `manifest-${fetchedAt.replace(/[:.]/g, '-')}.json`);
   await writeFile(archivePath, manifestJson, { encoding: 'utf-8', mode: 0o600 });
 
-  return currentPath;
-}
+  // Record where it came from, tied to this exact file by its SHA-256.
+  const pulledFrom: PulledFrom = { url: sourceUrl, fetchedAt };
+  const record = { ...pulledFrom, manifestSha256: sha256Hex(manifestJson) };
+  await writeFile(join(cacheDir, CACHE_SOURCE_FILE), JSON.stringify(record, null, 2), {
+    encoding: 'utf-8',
+    mode: 0o600,
+  });
 
-/**
- * Compute deterministic hash of a manifest.
- */
-export function computeManifestHash(manifest: KeyManifest): string {
-  // Create canonical representation with sorted keys
-  const canonical = {
-    manifestVersion: manifest.manifestVersion,
-    publishedAt: manifest.publishedAt,
-    keys: [...manifest.keys].sort((a, b) => a.keyId.localeCompare(b.keyId)),
-  };
-
-  const canonicalString = stableJSONStringify(canonical);
-  return 'sha256:' + sha256Hex(canonicalString);
+  return { path: currentPath, pulledFrom };
 }

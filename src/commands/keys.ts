@@ -5,15 +5,18 @@
  *
  * Subcommands:
  * - pull --url <url>: fetch a manifest (https, or http on this machine), validate it, and
- *   write it to the per-user cache that `verify` reads. There is no default URL.
- * - list: show the keys in the per-user cache, in a file (--manifest) or at a URL (--url),
- *   each with its fingerprint.
+ *   write it to the per-user cache that `verify` reads, recording the URL it came from.
+ *   There is no default URL.
+ * - list: show every key in the per-user cache, in a file (--manifest) or at a URL (--url),
+ *   each with its fingerprint. Expired and revoked keys are listed and marked, never hidden:
+ *   `verify` still uses an expired key for certificates issued inside its window, and a
+ *   revoked one with --allow-revoked.
  *
  * Exit Codes:
  * - 0: Success
- * - 1: Generic or usage error (including a refused URL, or no cached manifest for list)
+ * - 1: Generic or usage error (including a refused URL)
  * - 7: Key manifest unreadable or invalid
- * - 9: Network error, or network access refused with --no-network
+ * - 9: No cached manifest for list, a network error, or network access refused with --no-network
  */
 
 import { resolve } from 'path';
@@ -24,7 +27,7 @@ import {
   loadManifestFromCache,
   cacheManifest,
   cachedManifestPath,
-  computeManifestHash,
+  checkManifestUrl,
   publicKeyFingerprint,
   ManifestSchemaError,
   ManifestUrlError,
@@ -40,7 +43,6 @@ export interface KeysListOptions {
   manifest?: string;
   /** Manifest URL to show instead of the per-user cache (not cached). */
   url?: string;
-  showExpired?: boolean;
 }
 
 export interface KeysPullOptions {
@@ -57,16 +59,20 @@ export interface GlobalOptions {
 interface KeyView {
   keyId: string;
   status: string;
+  /** Whether expiresAt has passed. The key still verifies certificates issued before it. */
+  expired: boolean;
   fingerprint: string;
   createdAt: string;
   expiresAt?: string;
   revokedAt?: string;
 }
 
-function keyView(key: PublicKeyEntry): KeyView {
+function keyView(key: PublicKeyEntry, nowNs: bigint): KeyView {
+  const expires = key.expiresAt !== undefined ? parseTimestamp(key.expiresAt) : null;
   return {
     keyId: key.keyId,
     status: key.status,
+    expired: expires !== null && expires <= nowNs,
     fingerprint: publicKeyFingerprint(key.publicKeyBase64),
     createdAt: key.createdAt,
     ...(key.expiresAt !== undefined ? { expiresAt: key.expiresAt } : {}),
@@ -87,11 +93,20 @@ function exitWithError(
   process.exit(code);
 }
 
+/** What a key's status means for `verify`, in a few words. */
+function statusNote(key: KeyView): string {
+  if (key.status === 'revoked') return 'verify accepts it only with --allow-revoked';
+  if (key.expired) return 'expired: verify still accepts it for certificates issued before its expiry';
+  if (key.status === 'retiring') return 'retiring: verify accepts it, with a warning';
+  return 'verify accepts it for certificates issued inside its window';
+}
+
 /** Human lines for a manifest's keys, every value cleaned. */
 function printKeys(keys: KeyView[]): void {
   for (const key of keys) {
+    const status = key.expired ? `${key.status}, expired` : key.status;
     console.log(`  ${chalk.bold(clean(key.keyId))}`);
-    console.log(`    Status:      ${getStatusColor(key.status)(clean(key.status))}`);
+    console.log(`    Status:      ${getStatusColor(key)(clean(status))} ${chalk.dim(`(${statusNote(key)})`)}`);
     console.log(`    Fingerprint: ${clean(key.fingerprint)}`);
     console.log(`    Created:     ${clean(key.createdAt)}`);
     if (key.expiresAt) {
@@ -105,21 +120,37 @@ function printKeys(keys: KeyView[]): void {
   console.log(chalk.dim('  Trust rests on these fingerprints: compare them with ones the issuer publishes.'));
 }
 
+/**
+ * Check that a manifest may be fetched from `url`: network access allowed (exit 9 with
+ * --no-network) and a URL this verifier accepts (exit 1). Nothing is printed or fetched first.
+ */
+function checkFetchAllowed(url: string, globalOpts: GlobalOptions): void {
+  const json = globalOpts.json ?? false;
+  if (globalOpts.network === false) {
+    exitWithError('Network access is disabled (--no-network)', null, 9, json);
+  }
+  try {
+    checkManifestUrl(url);
+  } catch (error) {
+    if (error instanceof ManifestUrlError) exitWithError(error.message, null, 1, json);
+    throw error;
+  }
+}
+
 /** Fetch a manifest, mapping failures to exit codes 1 (refused URL), 7 (invalid) and 9 (network). */
 async function fetchManifest(url: string, globalOpts: GlobalOptions): Promise<KeyManifest> {
-  if (globalOpts.network === false) {
-    exitWithError('Network access is disabled (--no-network)', null, 9, globalOpts.json ?? false);
-  }
+  const json = globalOpts.json ?? false;
+  checkFetchAllowed(url, globalOpts);
   try {
     return await loadManifestFromUrl(url);
   } catch (error) {
     if (error instanceof ManifestUrlError) {
-      exitWithError(error.message, null, 1, globalOpts.json ?? false);
+      exitWithError(error.message, null, 1, json);
     }
     if (error instanceof ManifestSchemaError) {
-      exitWithError('Key manifest schema validation failed', error.message, 7, globalOpts.json ?? false);
+      exitWithError('Key manifest schema validation failed', error.message, 7, json);
     }
-    exitWithError(`Failed to fetch the key manifest from ${url}`, error, 9, globalOpts.json ?? false);
+    exitWithError(`Failed to fetch the key manifest from ${url}`, error, 9, json);
   }
 }
 
@@ -156,11 +187,27 @@ async function loadManifestToList(
     exitWithError(
       'No cached key manifest: run "keys pull --url <url>" first, or pass --manifest <file>',
       { cache: cachePath },
-      1,
+      9,
       json
     );
   }
-  return { manifest: cached.manifest, source: { kind: 'cache', location: cached.path } };
+  return {
+    manifest: cached.manifest,
+    source: {
+      kind: 'cache',
+      location: cached.path,
+      ...(cached.pulledFrom ? { pulledFrom: cached.pulledFrom } : {}),
+    },
+  };
+}
+
+/** Where a listed manifest came from, as one human line. */
+function sourceLine(source: KeySource): string {
+  if (source.kind !== 'cache') return `  Source:    ${clean(source.location)} (${source.kind})`;
+  const from = source.pulledFrom
+    ? `pulled from ${clean(source.pulledFrom.url)} at ${clean(source.pulledFrom.fetchedAt)}`
+    : 'the URL it came from is not recorded';
+  return `  Source:    ${clean(source.location)} (per-user cache; ${from})`;
 }
 
 /**
@@ -172,26 +219,15 @@ export async function keysListCommand(
 ): Promise<void> {
   try {
     const { manifest, source } = await loadManifestToList(options, globalOpts);
-    const manifestHash = computeManifestHash(manifest);
-
-    // Filter expired if not showing them (the manifest's dates are validated on load)
     const nowNs = BigInt(Date.now()) * 1_000_000n;
-    let keys = manifest.keys;
-    if (!options.showExpired) {
-      keys = keys.filter((key) => {
-        if (key.expiresAt === undefined) return true;
-        const expires = parseTimestamp(key.expiresAt);
-        return expires === null || expires > nowNs;
-      });
-    }
-    const views = keys.map(keyView);
+    const views = manifest.keys.map((key) => keyView(key, nowNs));
 
     if (globalOpts.json) {
       console.log(
         toJson({
           source: source.kind,
           location: source.location,
-          manifestHash,
+          ...(source.pulledFrom ? { pulledFrom: source.pulledFrom } : {}),
           publishedAt: manifest.publishedAt,
           keyCount: views.length,
           keys: views,
@@ -200,8 +236,7 @@ export async function keysListCommand(
     } else if (!globalOpts.quiet) {
       // Every manifest-derived value goes through clean().
       console.log(chalk.bold('Key Manifest'));
-      console.log(`  Source:    ${clean(source.location)} (${source.kind})`);
-      console.log(`  Hash:      ${manifestHash}`);
+      console.log(sourceLine(source));
       console.log(`  Published: ${clean(manifest.publishedAt)}`);
       console.log(`  Keys:      ${views.length}`);
       console.log('');
@@ -223,22 +258,23 @@ export async function keysPullCommand(
 ): Promise<void> {
   const json = globalOpts.json ?? false;
   try {
+    checkFetchAllowed(options.url, globalOpts);
     if (!globalOpts.quiet && !json) {
       console.log(chalk.dim(`Fetching from ${clean(options.url)}...`));
     }
 
     const manifest = await fetchManifest(options.url, globalOpts);
-    const cachedPath = await cacheManifest(manifest);
-    const manifestHash = computeManifestHash(manifest);
-    const views = manifest.keys.map(keyView);
+    const cached = await cacheManifest(manifest, options.url);
+    const nowNs = BigInt(Date.now()) * 1_000_000n;
+    const views = manifest.keys.map((key) => keyView(key, nowNs));
 
     if (json) {
       console.log(
         toJson({
           success: true,
           url: options.url,
-          cachedTo: cachedPath,
-          manifestHash,
+          cachedTo: cached.path,
+          pulledFrom: cached.pulledFrom,
           publishedAt: manifest.publishedAt,
           keyCount: views.length,
           keys: views,
@@ -246,8 +282,8 @@ export async function keysPullCommand(
       );
     } else if (!globalOpts.quiet) {
       console.log(chalk.green('✓ Manifest cached successfully'));
-      console.log(`  Location:  ${clean(cachedPath)}`);
-      console.log(`  Hash:      ${manifestHash}`);
+      console.log(`  Location:  ${clean(cached.path)}`);
+      console.log(`  From:      ${clean(cached.pulledFrom.url)} at ${clean(cached.pulledFrom.fetchedAt)}`);
       console.log(`  Published: ${clean(manifest.publishedAt)}`);
       console.log(`  Keys:      ${views.length}`);
       console.log('');
@@ -261,17 +297,11 @@ export async function keysPullCommand(
 }
 
 /**
- * Get chalk color function for key status.
+ * Get chalk color function for a key's status.
  */
-function getStatusColor(status: string): (text: string) => string {
-  switch (status) {
-    case 'active':
-      return chalk.green;
-    case 'retiring':
-      return chalk.yellow;
-    case 'revoked':
-      return chalk.red;
-    default:
-      return chalk.white;
-  }
+function getStatusColor(key: KeyView): (text: string) => string {
+  if (key.status === 'revoked') return chalk.red;
+  if (key.expired || key.status === 'retiring') return chalk.yellow;
+  if (key.status === 'active') return chalk.green;
+  return chalk.white;
 }
