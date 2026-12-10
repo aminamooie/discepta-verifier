@@ -106,7 +106,9 @@ anchor.
 - It never reads keys from the current directory, so a folder that ships its
   own manifest next to a forged certificate cannot make the forgery verify.
 - A manifest that lists one `keyId` twice, or one public key under two
-  `keyId`s, is refused (exit 7).
+  `keyId`s, is refused (exit 7). So is a manifest holding a key under which a
+  signature needs no private key: the identity point or another point of
+  small order, or an encoding that is not canonical.
 - `keys pull` has no default URL. It fetches over https only (plain http only
   for localhost), refuses redirects, caches nothing invalid, and records the
   URL it fetched from. `verify` and `keys list` print that URL with the cache
@@ -157,7 +159,7 @@ signer's word.
 | 3 | A signature, hash or coherence check failed, including a signature not in its canonical form |
 | 4 | The signing key was not valid at `issuedAt`: revoked, or outside its validity window |
 | 5 | `diff`: structural drift (the stored core hash or document hash differs) |
-| 7 | The key manifest cannot be read or is invalid, including a `keyId` or public key listed twice |
+| 7 | The key manifest cannot be read or is invalid, including a `keyId` or public key listed twice, or a public key of small order or not in canonical form |
 | 9 | No key manifest (no `--manifest` and nothing cached, for `verify` and `keys list`), a fetch refused by `--no-network`, or a network error in `keys pull` or `keys list --url` |
 
 ## Limits

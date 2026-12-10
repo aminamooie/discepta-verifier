@@ -127,6 +127,20 @@ describe('the trust anchor', () => {
     expect(flat(section(README, '## Exit codes'))).toContain('a `keys` URL with a username or password in it');
   });
 
+  it('states the key policy beside what a pass proves: small order and non-canonical refused, mixed order not', () => {
+    const proves = flat(section(DOCS, '### What a pass proves'));
+    expect(proves).toContain('`verify` refuses a key manifest (exit 7, naming the `keyId`) that holds one of these public keys');
+    expect(proves).toContain('the identity point, or any other of the eight points of small order');
+    expect(proves).toContain(
+      'an encoding that is not canonical (RFC 8032, section 5.1.3): a y coordinate not below p = 2^255 - 19, or x = 0 ' +
+        'with the sign bit set'
+    );
+    expect(proves).toContain('`--manifest`, the per-user cache, `keys list` and `keys pull`');
+    expect(proves).toContain('A key of mixed order, a point of large order plus a small-order part, is not checked');
+    expect(flat(README)).toContain('the identity point or another point of small order, or an encoding that is not canonical');
+    expect(flat(section(README, '## Exit codes'))).toContain('a public key of small order or not in canonical form');
+  });
+
   it('.gitignore no longer says keys pull writes .cache/ in the repository', () => {
     const gitignore = read('.gitignore');
     expect(gitignore).not.toContain('# Key manifest cache written by `keys pull`');

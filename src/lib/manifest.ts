@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { decodeCanonicalBase64 } from './crypto.js';
+import { decodeCanonicalBase64, publicKeyProblem } from './crypto.js';
 import { sha256Hex } from './hash.js';
 import { parseStrictJson } from './strict-json.js';
 import { parseTimestamp } from './time.js';
@@ -155,7 +155,10 @@ function timestampOf(value: unknown): bigint | null {
  * Validate manifest structure: the version, and for every key a non-empty string keyId, the
  * algorithm, a public key in canonical base64 of exactly 32 bytes, comparable dates and a
  * known status. A manifest that lists the same keyId or the same public key twice contradicts
- * itself (one entry could say active and the other revoked), so it is invalid.
+ * itself (one entry could say active and the other revoked), so it is invalid. So is a key
+ * that publicKeyProblem refuses (a point of small order, or an encoding that is not
+ * canonical), under which a signature can be made without any private key. Every way a key
+ * enters (--manifest, the cache, keys list and keys pull) reads the manifest through here.
  */
 export function validateManifestStructure(input: unknown): ValidationResult {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
@@ -210,10 +213,14 @@ export function validateManifestStructure(input: unknown): ValidationResult {
       errors.push(`${prefix}.publicKeyBase64 is required`);
     } else {
       const publicKey = decodeCanonicalBase64(key.publicKeyBase64, 32);
+      const weakness = publicKey === null ? null : publicKeyProblem(publicKey);
       if (publicKey === null) {
         errors.push(
           `${prefix}.publicKeyBase64 must be canonical base64 (standard alphabet, padded) of a 32-byte Ed25519 public key`
         );
+      } else if (weakness !== null) {
+        const named = typeof key.keyId === 'string' && key.keyId !== '' ? ` (keyId ${JSON.stringify(key.keyId)})` : '';
+        errors.push(`${prefix}.publicKeyBase64${named} is refused: ${weakness}`);
       } else {
         const bytes = Buffer.from(publicKey).toString('hex');
         const first = firstWithPublicKey.get(bytes);

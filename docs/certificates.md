@@ -93,6 +93,25 @@ without `--check-coherence`, for the document hashes.
   may share a `step_id` and `ordinal_in_step` (the issuer keeps one row per
   pair), so the hash does not depend on the order of the rows in the file.
 
+The first point holds only for a key that takes a private key to sign with, so
+`verify` refuses a key manifest (exit 7, naming the `keyId`) that holds one of
+these public keys:
+
+- the identity point, or any other of the eight points of small order. Under
+  such a key a signature can be made without any private key: R = identity
+  and S = 0 verify every root under the identity, and about one root in 2, 4
+  or 8 under the others, by the point's order;
+- an encoding that is not canonical (RFC 8032, section 5.1.3): a y
+  coordinate not below p = 2^255 - 19, or x = 0 with the sign bit set. Some
+  libraries, among them the one this verifier uses, read such an encoding as
+  the point it spells another way.
+
+The check applies wherever the manifest comes from: `--manifest`, the
+per-user cache, `keys list` and `keys pull`. A key of mixed order, a point of
+large order plus a small-order part, is not checked: signing under it still
+takes the private scalar of its large-order part. A key made the usual way,
+the base point times a secret scalar, is never refused.
+
 ### What a pass does not prove
 
 - **That the key is Discepta's.** The verifier trusts whatever key manifest you
@@ -436,7 +455,9 @@ For anyone writing a second implementation.
   read as strict JSON like a certificate, with one leading byte-order mark
   allowed. Each key has `keyId` (a non-empty string, not repeated in the
   manifest), `algo` (`eddsa_ed25519`), `publicKeyBase64` (standard padded
-  base64 of the 32 raw bytes, not repeated in the manifest), `createdAt`, an
+  base64 of the 32 raw bytes, not repeated in the manifest: a canonical
+  encoding of a point that is not of small order, as under
+  [What a pass proves](#what-a-pass-proves)), `createdAt`, an
   optional `expiresAt` (later than `createdAt`), `status` (`active`,
   `retiring` or `revoked`), and an optional `revokedAt`, allowed only with
   `status: "revoked"`.

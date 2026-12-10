@@ -9,6 +9,9 @@
  * - A signature whose second half, S, is not below the group order L. Adding L to S gives a
  *   second valid-looking signature for the same message (RFC 8032, section 5.1.7, requires
  *   S < L). A signer never produces one.
+ * - A public key that is one of the eight points of small order, or that is not a canonical
+ *   encoding. Under such a key a signature can be made with no private key at all: with the
+ *   identity point, R = identity and S = 0 verify every message. See publicKeyProblem.
  *
  * NOTE: We use Node Buffer/TextEncoder rather than tweetnacl-util so the CLI runs under
  * native ESM: tweetnacl-util only exposes a default export there, so named imports fail at
@@ -19,6 +22,56 @@ import nacl from 'tweetnacl';
 
 /** The order of the Ed25519 base point: 2^252 + 27742317777372353535851937790883648493. */
 export const ED25519_GROUP_ORDER = (1n << 252n) + 27742317777372353535851937790883648493n;
+
+/** p = 2^255 - 19, the prime of the field the curve is defined over. */
+export const ED25519_FIELD_PRIME = (1n << 255n) - 19n;
+
+/**
+ * The canonical encodings (hex) of the eight points of small order, the curve's 8-torsion,
+ * with the order of each: the identity, one point of order 2, two of order 4 and four of
+ * order 8. Under a public key at one of these points, R = identity and S = 0 verify every
+ * message whose hash the point's order divides: for the identity, every message.
+ */
+export const SMALL_ORDER_POINTS: ReadonlyMap<string, number> = new Map([
+  ['0100000000000000000000000000000000000000000000000000000000000000', 1],
+  ['ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f', 2],
+  ['0000000000000000000000000000000000000000000000000000000000000000', 4],
+  ['0000000000000000000000000000000000000000000000000000000000000080', 4],
+  ['26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05', 8],
+  ['26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85', 8],
+  ['c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a', 8],
+  ['c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa', 8],
+]);
+
+/**
+ * Why a 32-byte Ed25519 public key is refused, or null if it is not. Refused:
+ * - an encoding that is not canonical (RFC 8032, section 5.1.3): its y coordinate, the low
+ *   255 bits read as a little-endian integer, is not below p; or x is 0 (y is 1 or p - 1) and
+ *   the sign bit, the top bit, is set. tweetnacl reads such an encoding as the point it
+ *   spells another way, and these rules cover all six such spellings of small-order points;
+ * - one of the eight points of small order (SMALL_ORDER_POINTS).
+ * A key of mixed order, a point of large order plus a small-order part, is not checked:
+ * signing under it still needs the private scalar of its large-order part. A key a signer
+ * generates, the base point times a secret scalar, is a canonical point of large order, so
+ * it is never refused.
+ */
+export function publicKeyProblem(publicKey: Uint8Array): string | null {
+  if (publicKey.length !== 32) return `it is ${publicKey.length} bytes, not 32`;
+  let y = 0n;
+  for (let i = 31; i >= 0; i -= 1) y = (y << 8n) | BigInt(i === 31 ? publicKey[i] & 0x7f : publicKey[i]);
+  if (y >= ED25519_FIELD_PRIME) {
+    return 'it is not a canonical encoding: its y coordinate is not below p = 2^255 - 19 (RFC 8032, section 5.1.3)';
+  }
+  if ((publicKey[31] & 0x80) !== 0 && (y === 1n || y === ED25519_FIELD_PRIME - 1n)) {
+    return 'it is not a canonical encoding: x is 0 but the sign bit is set (RFC 8032, section 5.1.3)';
+  }
+  const order = SMALL_ORDER_POINTS.get(Buffer.from(publicKey).toString('hex'));
+  if (order !== undefined) {
+    const point = order === 1 ? 'the identity point' : `a point of order ${order}`;
+    return `it is ${point}, one of the eight points of small order, under which a signature can be made without any private key`;
+  }
+  return null;
+}
 
 /**
  * Decode `value` only if it is the canonical base64 encoding (standard alphabet, padded, no
@@ -57,7 +110,7 @@ export function signatureEncodingProblem(signatureB64: unknown): string | null {
 
 /**
  * Verify an Ed25519 signature. Never throws: returns false for any invalid input, including a
- * signature or key that is not in canonical form.
+ * signature or key that is not in canonical form, and a key publicKeyProblem refuses.
  *
  * @param payload - The signed string (its UTF-8 bytes are the message)
  * @param signatureB64 - Canonical base64 of the 64-byte signature
@@ -69,6 +122,7 @@ export function verifySignature(payload: string, signatureB64: string, publicKey
     const signatureBytes = decodeCanonicalBase64(signatureB64, 64);
     const publicKeyBytes = decodeCanonicalBase64(publicKeyB64, 32);
     if (signatureBytes === null || publicKeyBytes === null) return false;
+    if (publicKeyProblem(publicKeyBytes) !== null) return false;
     return nacl.sign.detached.verify(new TextEncoder().encode(payload), signatureBytes, publicKeyBytes);
   } catch {
     return false;
