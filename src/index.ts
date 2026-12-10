@@ -38,6 +38,7 @@
  *   9 - Network error
  */
 
+import { readFileSync } from 'node:fs';
 import { Command } from 'commander';
 import { verifyCommand, type VerifyOptions, type GlobalOptions } from './commands/verify.js';
 import { diffCommand, type DiffOptions } from './commands/diff.js';
@@ -48,6 +49,11 @@ import {
   type KeysPullOptions,
 } from './commands/keys.js';
 import { reproduceCommand, type ReproduceOptions } from './commands/reproduce.js';
+
+// dist/index.js → ../package.json, which npm always ships with the package.
+const { version } = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf-8')
+) as { version: string };
 
 const program = new Command();
 
@@ -64,7 +70,7 @@ program
     'rederivation). Does NOT check PIPELINE REPRODUCIBILITY — the LLM is not ' +
     'rerun. See docs/certificates.md for what each claim level proves.'
   )
-  .version('1.0.0')
+  .version(version)
   .option('--json', 'Output in JSON format')
   .option('--quiet', 'Suppress non-essential output')
   .option('--no-network', 'Offline mode (use cached keys only)')
