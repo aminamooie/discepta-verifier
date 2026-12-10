@@ -1,0 +1,204 @@
+{
+  "schemaVersion": "analysis.cert.v3",
+  "claimLevel": "pipeline_reproducible",
+  "issuedAt": "2026-12-10T00:00:00.000Z",
+  "analysisId": "example-analysis-1",
+  "document": {
+    "documentId": "example-document-1",
+    "filename": "document.md",
+    "contentType": "text/markdown",
+    "documentHash": "sha256:c72c7a80c537e074c908eeb386b0ebd3695c897f672bf8b8ee1f0915717c4e3f",
+    "byteSize": 693,
+    "ingestedAt": "2026-12-10T00:00:00.000Z",
+    "canonicalTextHash": "sha256:c72c7a80c537e074c908eeb386b0ebd3695c897f672bf8b8ee1f0915717c4e3f",
+    "textExtractorVersion": "text-passthrough-v1"
+  },
+  "lineage": {
+    "engineVersion": "1.0.0",
+    "promptSetVersion": "1.0.0",
+    "promptSetHash": "sha256:eb4e1c0aeef205396ac35775a7130cee7f2a3b04df2a30aacca8fe24993a81fd",
+    "contractVersion": "v1",
+    "compilerVersion": "v1",
+    "normalizerVersion": "v1",
+    "coreSchemaVersion": "v2"
+  },
+  "hashes": {
+    "coreHash": "sha256:6aa59623b822e26e6eef9dc5809e2b230dff7636f5b3ff6070c3330cb6b89bcb",
+    "findingsDataHash": "sha256:d1d942d2a8d14f01c8e1e2050bbd9896a8f28bedeb34b5c4f13c79b1ee1eaac1",
+    "candidateLedgerHash": "sha256:2feda587f37acfd0e18a7e2487026f2ca8633e37b34cfaebe2cd24d4aa0ac964",
+    "certificateRootHash": "sha256:e3844a941a225abf59ab26ba659b9cb4f482afdd7d6ec1d394c1b7bbdaa6c12e"
+  },
+  "findingsCore": {
+    "claims": [
+      {
+        "id": "C-001",
+        "type": "claim",
+        "title": "Revenue doubles within six months",
+        "description": "The memo gives no basis for doubling revenue so soon after opening.",
+        "severity": "high",
+        "evidence": "The new shop will double monthly revenue within six months of opening."
+      }
+    ],
+    "assumptions": [
+      {
+        "id": "A-001",
+        "type": "assumption",
+        "title": "Mill Street has the same foot traffic as Station Road",
+        "description": "No count of passers-by on Mill Street is offered.",
+        "severity": "medium",
+        "evidence": "Foot traffic on Mill Street matches our current corner on Station Road."
+      }
+    ],
+    "contradictions": [
+      {
+        "id": "X-001",
+        "type": "contradiction",
+        "title": "Margins hold while wages rise",
+        "description": "Rising wages lower the margin unless prices rise, which the memo does not plan.",
+        "severity": "medium",
+        "evidence": "Profit margins will stay at 18 percent while wages rise."
+      }
+    ],
+    "questions": [
+      {
+        "id": "Q-001",
+        "type": "question",
+        "title": "Who runs the second kitchen?",
+        "description": "One head baker for two kitchens needs a schedule.",
+        "severity": "low",
+        "evidence": "The current head baker can run both kitchens without extra staff."
+      }
+    ],
+    "metrics": {
+      "totalFindings": 4,
+      "riskScore": 58,
+      "criticalCount": 0
+    }
+  },
+  "candidateLedger": [
+    {
+      "step_id": "P1",
+      "ordinal_in_step": 0,
+      "local_id": "c1",
+      "raw_candidate_json": {
+        "localId": "c1",
+        "type": "claim",
+        "evidenceQuote": "The new shop will double monthly revenue within six months of opening."
+      },
+      "contract_status": "accepted_core",
+      "rejection_reason": null,
+      "taxonomy_code": "EXAMPLE_CLAIM",
+      "evidence_quote_hash": "sha256:629589b526370eb1c07b95fa1429fcb18b4294059ddbfd24de92de042372dae0",
+      "resolved_span": {
+        "start": 268,
+        "end": 338
+      },
+      "accepted_finding_id": "C-001",
+      "repair_attempted": false,
+      "repair_succeeded": false,
+      "contract_version": "v1",
+      "compiler_version": "v1",
+      "normalizer_version": "v1"
+    },
+    {
+      "step_id": "P2",
+      "ordinal_in_step": 0,
+      "local_id": "a1",
+      "raw_candidate_json": {
+        "localId": "a1",
+        "type": "assumption",
+        "evidenceQuote": "Foot traffic on Mill Street matches our current corner on Station Road."
+      },
+      "contract_status": "accepted_core",
+      "rejection_reason": null,
+      "taxonomy_code": "EXAMPLE_ASSUMPTION",
+      "evidence_quote_hash": "sha256:8c83a1a54cb1ff6f009e639b6574875dac0421ad11ef61f9441164775bbda0ec",
+      "resolved_span": {
+        "start": 419,
+        "end": 490
+      },
+      "accepted_finding_id": "A-001",
+      "repair_attempted": false,
+      "repair_succeeded": false,
+      "contract_version": "v1",
+      "compiler_version": "v1",
+      "normalizer_version": "v1"
+    },
+    {
+      "step_id": "P3",
+      "ordinal_in_step": 0,
+      "local_id": "x1",
+      "raw_candidate_json": {
+        "localId": "x1",
+        "type": "contradiction",
+        "evidenceQuote": "Profit margins will stay at 18 percent while wages rise."
+      },
+      "contract_status": "accepted_core",
+      "rejection_reason": null,
+      "taxonomy_code": "EXAMPLE_CONTRADICTION",
+      "evidence_quote_hash": "sha256:e59204427654df947e3592a8af1ed1e6f69bd7984b47c3a29dbde7ab0d70c11e",
+      "resolved_span": {
+        "start": 636,
+        "end": 692
+      },
+      "accepted_finding_id": "X-001",
+      "repair_attempted": false,
+      "repair_succeeded": false,
+      "contract_version": "v1",
+      "compiler_version": "v1",
+      "normalizer_version": "v1"
+    },
+    {
+      "step_id": "P3",
+      "ordinal_in_step": 1,
+      "local_id": "q1",
+      "raw_candidate_json": {
+        "localId": "q1",
+        "type": "question",
+        "evidenceQuote": "The current head baker can run both kitchens without extra staff."
+      },
+      "contract_status": "accepted_core",
+      "rejection_reason": null,
+      "taxonomy_code": "EXAMPLE_QUESTION",
+      "evidence_quote_hash": "sha256:e1b553bd92b082e8cbba73c1f575946c4534ff0e34a3f315ef8a82f7b65854b7",
+      "resolved_span": {
+        "start": 491,
+        "end": 556
+      },
+      "accepted_finding_id": "Q-001",
+      "repair_attempted": false,
+      "repair_succeeded": false,
+      "contract_version": "v1",
+      "compiler_version": "v1",
+      "normalizer_version": "v1"
+    },
+    {
+      "step_id": "P3",
+      "ordinal_in_step": 2,
+      "local_id": "r1",
+      "raw_candidate_json": {
+        "localId": "r1",
+        "type": "claim",
+        "evidenceQuote": "Sales at the first shop tripled last year."
+      },
+      "contract_status": "rejected_unanchored",
+      "rejection_reason": "quote_not_found",
+      "taxonomy_code": null,
+      "evidence_quote_hash": null,
+      "resolved_span": null,
+      "accepted_finding_id": null,
+      "repair_attempted": false,
+      "repair_succeeded": false,
+      "contract_version": "v1",
+      "compiler_version": "v1",
+      "normalizer_version": "v1"
+    }
+  ],
+  "verification": {
+    "signature": {
+      "algorithm": "eddsa_ed25519",
+      "publicKeyId": "example-key-1",
+      "signatureB64": "CjuZun9bq23OWY1m93MeG8FHthsot4Uy0gOLzExxCxkRh783jqXwwaufioC36ZR+fLAwKHlna7VGhU/DKyirBw=="
+    }
+  }
+}

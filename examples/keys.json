@@ -1,0 +1,14 @@
+{
+  "manifestVersion": "keys.v1",
+  "publishedAt": "2026-12-10T00:00:00.000Z",
+  "comment": "Throwaway example key. Its private half was never written down, so it can sign nothing again. Trust it for nothing but these examples.",
+  "keys": [
+    {
+      "keyId": "example-key-1",
+      "algo": "eddsa_ed25519",
+      "publicKeyBase64": "iZvvQdCuQVbgldoR4ZGPA+O5QuN//0qLXSpZB11o29Y=",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "status": "active"
+    }
+  ]
+}
