@@ -38,7 +38,7 @@ import {
   type KeySource,
   type PublicKeyEntry,
 } from '../lib/manifest.js';
-import { clean, printFailure, toJson } from '../lib/output.js';
+import { clean, exitWith, exitWithError, toJson, type GlobalOptions } from '../lib/output.js';
 import { parseTimestamp } from '../lib/time.js';
 
 export interface KeysListOptions {
@@ -50,13 +50,6 @@ export interface KeysListOptions {
 
 export interface KeysPullOptions {
   url: string;
-}
-
-export interface GlobalOptions {
-  json?: boolean;
-  quiet?: boolean;
-  /** Commander sets this to false when --no-network is passed */
-  network?: boolean;
 }
 
 interface KeyView {
@@ -81,19 +74,6 @@ function keyView(key: PublicKeyEntry, nowNs: bigint): KeyView {
     ...(key.expiresAt !== undefined ? { expiresAt: key.expiresAt } : {}),
     ...(key.revokedAt !== undefined ? { revokedAt: key.revokedAt } : {}),
   };
-}
-
-/**
- * Exit with error message and code.
- */
-function exitWithError(
-  message: string,
-  details: unknown | null,
-  code: number,
-  json = false
-): never {
-  printFailure(json, { success: false }, message, details, code);
-  process.exit(code);
 }
 
 /** What a key's status means for `verify`, in a few words. */
@@ -253,7 +233,7 @@ export async function keysListCommand(
       printKeys(views);
     }
 
-    process.exit(0);
+    exitWith(0);
   } catch (error) {
     exitWithError('Failed to list keys', error, 1, globalOpts.json ?? false);
   }
@@ -300,7 +280,7 @@ export async function keysPullCommand(
       printKeys(views);
     }
 
-    process.exit(0);
+    exitWith(0);
   } catch (error) {
     exitWithError('Failed to pull manifest', error, 1, json);
   }

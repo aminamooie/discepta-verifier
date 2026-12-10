@@ -313,6 +313,13 @@ describe('claims', () => {
     expect(flat(DOCS)).toContain('`keys list` lists every key in the manifest with its fingerprint, including expired and revoked keys');
   });
 
+  it('give the one JSON failure shape every command uses', () => {
+    expect(flat(README)).toContain(
+      'With `--json` it prints one object on stdout: `{"error": "<message>", "details": <more, only when there is more>, "exitCode": <code>}`.'
+    );
+    expect(flat(DOCS)).toContain('A failure, from `verify` or any other command, is one object of another shape:');
+  });
+
   it('describe diff as it is: what it compares, and no drift class it does not check', () => {
     const diff = flat(section(DOCS, '## `diff` does not verify'));
     expect(diff).toContain('the finding counts (claims, assumptions, contradictions and questions)');

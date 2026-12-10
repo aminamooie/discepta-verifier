@@ -220,6 +220,11 @@ and the fingerprint (for `keys` and `diff` it prints nothing on success, so
 only the exit code tells the result); and `--no-network`, which refuses
 `keys pull` and `keys list --url` (exit 9).
 
+Every command reports a failure the same way. Without `--json` it prints
+"✗" and the message on stderr. With `--json` it prints one object on stdout:
+`{"error": "<message>", "details": <more, only when there is more>, "exitCode": <code>}`.
+A success never has an `error` member.
+
 ## Examples
 
 `examples/make-examples.mjs` made everything in `examples/` from

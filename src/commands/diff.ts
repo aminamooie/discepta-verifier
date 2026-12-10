@@ -24,30 +24,12 @@ import chalk from 'chalk';
 import { validateCertificateStructure, type AnyAnalysisCertificate } from '../lib/schema.js';
 import { parseCertificateJson } from '../lib/certificate-json.js';
 import { diffCertificates, DriftType, type FindingCounts } from '../lib/diff.js';
-import { clean, printFailure, toJson } from '../lib/output.js';
+import { clean, exitWithError, setExitCode, toJson, type GlobalOptions } from '../lib/output.js';
 
 export interface DiffOptions {
   from: string;
   to: string;
   verbose?: boolean;
-}
-
-export interface GlobalOptions {
-  json?: boolean;
-  quiet?: boolean;
-}
-
-/**
- * Exit with error message and code.
- */
-function exitWithError(
-  message: string,
-  details: unknown | null,
-  code: number,
-  json = false
-): never {
-  printFailure(json, {}, message, details, code);
-  process.exit(code);
 }
 
 /**
@@ -157,7 +139,7 @@ export async function diffCommand(
     }
 
     // 4. Exit with appropriate code
-    process.exitCode = diff.driftType === DriftType.Structural ? 5 : 0;
+    setExitCode(diff.driftType === DriftType.Structural ? 5 : 0);
   } catch (error) {
     exitWithError('Diff failed', error, 1, globalOpts.json ?? false);
   }

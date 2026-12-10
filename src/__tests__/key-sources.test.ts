@@ -137,7 +137,8 @@ describe('built CLI: where keys come from', () => {
     expect(human.stderr).toContain('No key manifest');
     const json = runCli(['verify', 'forged.json', '--json'], { cwd: folder, env: { XDG_CACHE_HOME: emptyCache } });
     expect(json.status).toBe(9);
-    expect(JSON.parse(json.stdout).valid).toBe(false);
+    expect(JSON.parse(json.stdout).exitCode).toBe(9);
+    expect(JSON.parse(json.stdout).error).toContain('No key manifest');
   });
 
   it('ignores a relative XDG_CACHE_HOME that points into the current directory (exit 9)', () => {

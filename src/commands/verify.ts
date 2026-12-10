@@ -21,8 +21,9 @@
  * the certificate could pass root-hash + signature verification because the
  * stored hash values were never independently rederived from the data.
  *
- * Every run that reaches the key check reports where the manifest came from and the signing
- * key's fingerprint, so the user can compare it with a fingerprint the issuer publishes. A
+ * Every run that finds the signing key in the manifest reports where the manifest came from
+ * and the key's fingerprint, so the user can compare it with a fingerprint the issuer
+ * publishes, whether the run then passes or fails. A
  * pass with a qualification (a revoked key accepted by --allow-revoked, a v1 or v2
  * certificate's unsigned fields, a claim this verifier does not check) says so first, even
  * with --quiet.
@@ -55,7 +56,7 @@ import { computeCandidateLedgerHash } from '../lib/candidate-ledger.js';
 import { checkCoherence } from '../lib/coherence.js';
 import { describeCoverage, entriesToObject, type Coverage } from '../lib/coverage.js';
 import { checkKeyValidity } from '../lib/key-validity.js';
-import { clean, printFailure, toJson } from '../lib/output.js';
+import { clean, exitWithError, setExitCode, toJson, type GlobalOptions } from '../lib/output.js';
 import {
   loadManifestFromFile,
   loadManifestFromCache,
@@ -76,13 +77,6 @@ export interface VerifyOptions {
   checkCoherence?: string;
   /** Key manifest file to trust (else the per-user cache). */
   manifest?: string;
-}
-
-export interface GlobalOptions {
-  json?: boolean;
-  quiet?: boolean;
-  /** Commander sets this to false when --no-network is passed */
-  network?: boolean;
 }
 
 /** The signing key as reported in every result that reaches it. */
@@ -219,19 +213,6 @@ function coverageLines(coverage: Coverage, certificate: AnyAnalysisCertificate):
     lines.push(...extra.map(line));
   }
   return lines;
-}
-
-/**
- * Exit with error message and code.
- */
-function exitWithError(
-  message: string,
-  details: unknown | null,
-  code: number,
-  json = false
-): never {
-  printFailure(json, { valid: false }, message, details, code);
-  process.exit(code);
 }
 
 /**
@@ -545,11 +526,11 @@ export async function verifyCommand(
       result.coherenceDocument = resolve(options.checkCoherence as string);
     }
 
-    // A pass sets the exit code and returns rather than calling process.exit, so a long
-    // listing written to a pipe is never cut short.
+    // A pass sets the exit code and returns rather than exiting at once, so a long listing
+    // written to a pipe is never cut short.
     if (globalOpts.json) {
       console.log(toJson(result));
-      process.exitCode = 0;
+      setExitCode(0);
       return;
     }
 
@@ -575,7 +556,7 @@ export async function verifyCommand(
       if (coherenceLine) console.log(coherenceLine);
       console.log(keySourceLine(report));
       console.log(`  Fingerprint: ${clean(report.fingerprint)}`);
-      process.exitCode = 0;
+      setExitCode(0);
       return;
     }
 
@@ -601,7 +582,7 @@ export async function verifyCommand(
     console.log('');
     for (const line of coverageLines(coverage, certificate)) console.log(line);
 
-    process.exitCode = 0;
+    setExitCode(0);
   } catch (error) {
     exitWithError('Verification failed', error, 1, globalOpts.json);
   }

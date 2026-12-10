@@ -222,7 +222,10 @@ as JSON in its path, so a top-level key named `hashes.coreHash` shows as
 `--json` output carries the same: `verdict`, `warnings`, `coveredBySignature`
 (`fields`, a map from dotted path to value, and `structures`),
 `notCoveredBySignature` (a map from dotted path to value), `key`, and, after a
-passing `--check-coherence`, `coherenceChecked` and `coherenceDocument`.
+passing `--check-coherence`, `coherenceChecked` and `coherenceDocument`. A
+failure, from `verify` or any other command, is one object of another shape:
+`error` (the message), `details` (only when there is more to say; when a check
+fails after the key was found, it holds `key`) and `exitCode`.
 
 `--quiet` leaves out the field lists and the lines on what was and was not
 verified. It still prints the first line, every `!` line, the coherence line,

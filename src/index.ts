@@ -45,7 +45,7 @@
 
 import { readFileSync } from 'node:fs';
 import { Command } from 'commander';
-import { verifyCommand, type VerifyOptions, type GlobalOptions } from './commands/verify.js';
+import { verifyCommand, type VerifyOptions } from './commands/verify.js';
 import { diffCommand, type DiffOptions } from './commands/diff.js';
 import {
   keysListCommand,
@@ -54,6 +54,7 @@ import {
   type KeysPullOptions,
 } from './commands/keys.js';
 import { reproduceCommand, type ReproduceOptions } from './commands/reproduce.js';
+import type { GlobalOptions } from './lib/output.js';
 
 // dist/index.js → ../package.json, which npm always ships with the package.
 const { version } = JSON.parse(

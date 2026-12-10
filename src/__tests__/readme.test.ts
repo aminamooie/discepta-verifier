@@ -10,10 +10,20 @@
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, dirname, join, relative } from 'node:path';
 import { ROOT } from './helpers/cli.js';
+import { EXIT_CODES } from '../lib/output.js';
+
+/** Every TypeScript file of the CLI's source, tests left out. */
+function sourceFiles(dir = join(ROOT, 'src')): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === '__tests__' ? [] : sourceFiles(path);
+    return entry.name.endsWith('.ts') ? [path] : [];
+  });
+}
 
 const README = readFileSync(join(ROOT, 'README.md'), 'utf-8');
 
@@ -98,9 +108,18 @@ describe('README', () => {
     if (message) expect(result.stdout + result.stderr).toContain(message);
   });
 
-  it('lists exactly the exit codes the CLI uses', () => {
+  it('lists exactly the exit codes the CLI uses: the ones in the code', () => {
     const codes = [...section('Exit codes').matchAll(/^\| (\d+) \|/gm)].map((m) => Number(m[1]));
-    expect(codes).toEqual([0, 1, 2, 3, 4, 5, 7, 9]);
+    expect(codes).toEqual([...EXIT_CODES]);
+  });
+
+  it('the code exits only through output.ts, whose exits take only those codes (the typecheck enforces it)', () => {
+    const files = sourceFiles();
+    expect(files.length).toBeGreaterThan(10);
+    const exiting = files
+      .filter((file) => /process\s*\.\s*exit/.test(readFileSync(file, 'utf-8')))
+      .map((file) => relative(ROOT, file));
+    expect(exiting).toEqual([join('src', 'lib', 'output.ts')]);
   });
 
   it('quotes the fingerprint of the key in examples/keys.json', () => {

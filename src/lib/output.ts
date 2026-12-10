@@ -1,5 +1,6 @@
 /**
- * Output helpers shared by every command.
+ * Output helpers shared by every command, and what every command shares about ending a run:
+ * the global options, the exit codes and the shape of a failure.
  *
  * Certificates and key manifests come from outside this program, and any string in them can
  * carry terminal control sequences or invisible characters. An ESC-led sequence can recolour,
@@ -74,21 +75,55 @@ export function detailLines(details: unknown): string[] {
   return (JSON.stringify(value, null, 2) ?? String(value)).split('\n').map((line) => `  ${clean(line)}`);
 }
 
+// ============================================================================
+// Options, exit codes and failures, the same for every command
+// ============================================================================
+
+/** The options set on the program, which every command receives. */
+export interface GlobalOptions {
+  json?: boolean;
+  quiet?: boolean;
+  /** Commander sets this to false when --no-network is passed. */
+  network?: boolean;
+}
+
 /**
- * Report a failure: one JSON object on stdout with --json, otherwise cleaned lines on stderr.
- * `base` holds the command's own JSON fields, such as `{ valid: false }`.
+ * Every exit code the CLI uses. The README's table lists exactly these. Every exit in this
+ * program goes through exitWithError, exitWith or setExitCode below, which take no other
+ * code; Commander itself exits only with 0 (--help, --version) or 1 (a usage error).
  */
-export function printFailure(
-  json: boolean,
-  base: Record<string, unknown>,
-  message: string,
-  details: unknown,
-  code: number
-): void {
+export const EXIT_CODES = [0, 1, 2, 3, 4, 5, 7, 9] as const;
+export type ExitCode = (typeof EXIT_CODES)[number];
+
+/**
+ * Report a failure. With --json, every command prints the same shape, one object on stdout:
+ *   { "error": <message>, "details": <more, only when there is more>, "exitCode": <code> }
+ * Otherwise it prints "✗ <message>" and the details on stderr, each value cleaned.
+ */
+export function printFailure(json: boolean, message: string, details: unknown, code: ExitCode): void {
   if (json) {
-    console.log(toJson({ ...base, error: message, details: jsonDetails(details), exitCode: code }));
+    console.log(toJson({ error: message, details: jsonDetails(details), exitCode: code }));
     return;
   }
   console.error(chalk.red(`✗ ${clean(message)}`));
   for (const line of detailLines(details)) console.error(line);
+}
+
+/** Report a failure (see printFailure) and exit with its code. */
+export function exitWithError(message: string, details: unknown, code: ExitCode, json = false): never {
+  printFailure(json, message, details, code);
+  process.exit(code);
+}
+
+/** Exit now with `code`. */
+export function exitWith(code: ExitCode): never {
+  process.exit(code);
+}
+
+/**
+ * Set the code to exit with once the output is written. A pass uses this rather than
+ * exitWith, so that a long listing written to a pipe is never cut short.
+ */
+export function setExitCode(code: ExitCode): void {
+  process.exitCode = code;
 }

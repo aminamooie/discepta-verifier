@@ -245,7 +245,7 @@ describe('built CLI: revoked keys and the validity window', () => {
 
     const { status, json } = verifyJson(v3Path, revoked);
     expect(status).toBe(4);
-    expect(json.valid).toBe(false);
+    expect(json.error).toContain('The signing key is revoked');
     expect(json.exitCode).toBe(4);
     expect(json.details.reason).toBe('key_revoked');
     expect(json.details.revokedAt).toBe(MS_AFTER_ISSUED);

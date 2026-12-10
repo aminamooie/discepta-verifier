@@ -70,7 +70,7 @@ describe('built CLI: analysis.cert.v3', () => {
       })
     );
     expect(status).toBe(3);
-    expect(json.valid).toBe(false);
+    expect(json.exitCode).toBe(3);
     expect(json.error).toContain('candidateLedgerHash mismatch');
   });
 
@@ -81,7 +81,7 @@ describe('built CLI: analysis.cert.v3', () => {
       })
     );
     expect(status).toBe(2);
-    expect(json.valid).toBe(false);
+    expect(json.exitCode).toBe(2);
     expect(json.error).toContain('schema validation failed');
   });
 });
