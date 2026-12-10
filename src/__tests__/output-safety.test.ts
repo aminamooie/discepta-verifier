@@ -14,9 +14,16 @@ import { clean, detailLines, toJson } from '../lib/output.js';
 import { runCli } from './helpers/cli.js';
 import { makeKey, manifestFor, seal, tempDir, v1Cert, writeJson, type TestKey } from './helpers/fixtures.js';
 
-// Everything clean() escapes, except the newline our own output puts between lines.
-const RAW_UNSAFE =
-  /[\x00-\x09\x0b-\x1f\x7f-\x9f\u{200b}-\u{200f}\u{2028}-\u{202e}\u{2060}-\u{2064}\u{2066}-\u{2069}\u{feff}]/u;
+// Everything clean() escapes (Unicode categories Cc, Cf, Zl and Zp), except the newline our own
+// output puts between lines.
+const RAW_UNSAFE = /(?!\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+/** A backslash, u, then the given hex: the escape clean() and toJson() write. */
+const esc = (hexDigits: string): string => '\\' + 'u' + hexDigits;
+
+// Characters the earlier, hand-written list missed: the Arabic letter mark, the soft hyphen,
+// an interlinear annotation anchor and a tag character above U+FFFF; and an isolate it had.
+const FORMAT_CHARACTERS = 'a\u{061C}b\u{00AD}c\u{2066}d\u{FFF9}e\u{E0041}f';
 
 // Clear the screen, home the cursor and print a fake green tick; then a C1 CSI, a
 // right-to-left override and a newline.
@@ -33,6 +40,13 @@ describe('clean()', () => {
     expect(clean('a\u{202E}b\u{200B}c\u{2066}d\u{FEFF}e\u{2028}f')).toBe(
       'a\\u202eb\\u200bc\\u2066d\\ufeffe\\u2028f'
     );
+  });
+
+  it('escapes every character in the Cc, Cf, Zl and Zp categories, above U+FFFF as well', () => {
+    expect(clean(FORMAT_CHARACTERS)).toBe(
+      `a${esc('061c')}b\\xadc${esc('2066')}d${esc('fff9')}e${esc('{e0041}')}f`
+    );
+    expect(clean('\u{2029}\u{E0001}\u{200D}')).toBe(`${esc('2029')}${esc('{e0001}')}${esc('200d')}`);
   });
 
   it('leaves ordinary text, accents and symbols alone', () => {
@@ -54,6 +68,16 @@ describe('toJson()', () => {
 
   it('writes no raw control or formatting characters', () => {
     expect(toJson({ analysisId: HOSTILE })).not.toMatch(RAW_UNSAFE);
+  });
+
+  it('writes format characters as JSON escapes (a surrogate pair above U+FFFF) that parse back exactly', () => {
+    const value = { analysisId: FORMAT_CHARACTERS };
+    const text = toJson(value);
+    expect(text).not.toMatch(RAW_UNSAFE);
+    for (const escape of [esc('061c'), esc('00ad'), esc('2066'), esc('fff9'), esc('db40') + esc('dc41')]) {
+      expect(text).toContain(escape);
+    }
+    expect(JSON.parse(text)).toEqual(value);
   });
 });
 
@@ -103,6 +127,19 @@ describe('built CLI: hostile strings', () => {
     expect(status).toBe(0);
     expect(stdout).not.toMatch(RAW_UNSAFE);
     expect(JSON.stringify(JSON.parse(stdout))).toContain(JSON.stringify(HOSTILE));
+  });
+
+  it('verify: format characters in an unsigned field are escaped on screen and exact in --json (exit 0)', () => {
+    const cert = seal(v1Cert(), key);
+    cert.analysisId = FORMAT_CHARACTERS;
+    const path = writeJson(dir, 'format-characters.json', cert);
+    const human = runCli(['verify', path, '--manifest', manifestPath]);
+    expect(human.status).toBe(0);
+    expect(human.stdout).not.toMatch(RAW_UNSAFE);
+    expect(human.stdout).toContain(`a${esc('061c')}b\\xadc${esc('2066')}d${esc('fff9')}e${esc('{e0041}')}f`);
+    const json = runCli(['verify', path, '--manifest', manifestPath, '--json']);
+    expect(json.stdout).not.toMatch(RAW_UNSAFE);
+    expect(JSON.parse(json.stdout).notCoveredBySignature.analysisId).toBe(FORMAT_CHARACTERS);
   });
 
   it('verify failure: a hostile key ID in the error message is escaped (exit 3)', () => {

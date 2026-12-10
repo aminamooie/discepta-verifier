@@ -2,25 +2,33 @@
  * Output helpers shared by every command.
  *
  * Certificates and key manifests come from outside this program, and any string in them can
- * carry terminal control sequences. An ESC-led sequence can recolour, move, rewrite or hide
- * what a terminal shows, so a certificate that failed could be made to look as if it passed.
- * Every value printed in human-readable output therefore goes through `clean`, which replaces
- * control characters (C0, DEL and C1) with visible escapes such as \x1b, and does the same for
- * the invisible Unicode characters that can reorder or hide text: directional marks,
- * embeddings, overrides and isolates (such as U+202E), zero-width characters, line and
- * paragraph separators, and the byte-order mark.
+ * carry terminal control sequences or invisible characters. An ESC-led sequence can recolour,
+ * move, rewrite or hide what a terminal shows, and a bidirectional control can reorder text,
+ * so a certificate that failed could be made to look as if it passed.
  *
- * JSON output stays JSON. `toJson` writes standard JSON, which already escapes C0 controls,
- * and also writes DEL, C1 and those Unicode characters as \u escapes: the text holds none of
- * them raw, and a JSON parser still returns the exact original values.
+ * Every value printed in human-readable output therefore goes through `clean`, which replaces
+ * each character in these Unicode general categories with a visible escape:
+ * - Cc, control characters: C0 (U+0000 to U+001F), DEL and C1 (U+007F to U+009F);
+ * - Cf, format characters: among them the soft hyphen (U+00AD), the Arabic letter mark
+ *   (U+061C), zero-width characters, directional marks, embeddings, overrides and isolates
+ *   (such as U+202E and U+2066), the byte-order mark (U+FEFF), interlinear annotation
+ *   characters (U+FFF9 to U+FFFB) and tag characters (U+E0001, U+E0020 to U+E007F);
+ * - Zl and Zp, the line and paragraph separators (U+2028, U+2029).
+ * Up to U+00FF the escape is a backslash, x and two hex digits (\x1b); up to U+FFFF, a
+ * backslash, u and four hex digits; above that, \u{...} with the code point in hex.
+ *
+ * JSON output stays JSON. `toJson` writes standard JSON, which already escapes C0 controls
+ * inside strings, and writes every other character of those categories as JSON escapes (a
+ * pair of them for a character above U+FFFF): the text holds none of them raw, and a JSON
+ * parser still returns the exact original values.
  */
 
 import chalk from 'chalk';
 
-const UNSAFE =
-  /[\x00-\x1f\x7f-\x9f\u{200b}-\u{200f}\u{2028}-\u{202e}\u{2060}-\u{2064}\u{2066}-\u{2069}\u{feff}]/gu;
-const UNSAFE_AFTER_JSON =
-  /[\x7f-\x9f\u{200b}-\u{200f}\u{2028}-\u{202e}\u{2060}-\u{2064}\u{2066}-\u{2069}\u{feff}]/gu;
+/** Unicode categories Cc, Cf, Zl and Zp. Shared with the tests, which check the docs list them. */
+export const ESCAPED_CATEGORIES = ['Cc', 'Cf', 'Zl', 'Zp'] as const;
+
+const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 function hex(code: number, width: number): string {
   return code.toString(16).padStart(width, '0');
@@ -29,14 +37,23 @@ function hex(code: number, width: number): string {
 /** A value as one line of text that is safe to print to a terminal. */
 export function clean(value: unknown): string {
   return String(value).replace(UNSAFE, (c) => {
-    const code = c.charCodeAt(0);
-    return code <= 0xff ? `\\x${hex(code, 2)}` : `\\u${hex(code, 4)}`;
+    const code = c.codePointAt(0) ?? 0;
+    if (code <= 0xff) return `\\x${hex(code, 2)}`;
+    if (code <= 0xffff) return '\\' + `u${hex(code, 4)}`;
+    return '\\' + `u{${hex(code, 1)}}`;
   });
 }
 
 /** Pretty-printed JSON with no raw control or invisible formatting characters. */
 export function toJson(value: unknown): string {
-  return JSON.stringify(value, null, 2).replace(UNSAFE_AFTER_JSON, (c) => `\\u${hex(c.charCodeAt(0), 4)}`);
+  return JSON.stringify(value, null, 2).replace(UNSAFE, (c) => {
+    // JSON.stringify escapes C0 controls inside strings, so a raw one here is a line break
+    // between members, which must stay as it is.
+    if ((c.codePointAt(0) ?? 0) < 0x20) return c;
+    let out = '';
+    for (let i = 0; i < c.length; i += 1) out += '\\' + `u${hex(c.charCodeAt(i), 4)}`;
+    return out;
+  });
 }
 
 /** Error details for JSON output. */
