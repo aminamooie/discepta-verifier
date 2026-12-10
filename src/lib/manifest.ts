@@ -412,39 +412,6 @@ export function getKeyById(manifest: KeyManifest, keyId: string): PublicKeyEntry
   return manifest.keys.find((key) => key.keyId === keyId) || null;
 }
 
-/**
- * Get the active signing key from a manifest.
- *
- * Returns the newest active key that has not expired.
- */
-export function getActiveSigningKey(manifest: KeyManifest): PublicKeyEntry | null {
-  const now = new Date();
-
-  // Filter to active, non-expired keys
-  const activeKeys = manifest.keys.filter((key) => {
-    if (key.status !== 'active') {
-      return false;
-    }
-
-    if (key.expiresAt && new Date(key.expiresAt) <= now) {
-      return false;
-    }
-
-    return true;
-  });
-
-  if (activeKeys.length === 0) {
-    return null;
-  }
-
-  // Sort by createdAt descending (newest first)
-  activeKeys.sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-  );
-
-  return activeKeys[0];
-}
-
 // ============================================================================
 // Manifest Caching
 // ============================================================================

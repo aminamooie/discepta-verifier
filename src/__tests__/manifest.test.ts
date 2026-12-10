@@ -1,5 +1,7 @@
 /**
- * Tests for key manifest utilities
+ * The key manifest library: structure validation, loading, and lookup by keyId. Loading a
+ * manifest from a file is covered in verify-chain.test.ts; duplicate keys, key encodings and
+ * the CLI's exit code 7 in manifest-integrity.test.ts.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -7,10 +9,8 @@ import {
   loadManifest,
   validateManifestStructure,
   getKeyById,
-  getActiveSigningKey,
   MANIFEST_SCHEMA_VERSION,
   type KeyManifest,
-  type PublicKeyEntry,
 } from '../lib/manifest.js';
 
 /** A well-formed public key: canonical base64 of 32 bytes. */
@@ -104,7 +104,7 @@ describe('validateManifestStructure', () => {
         {
           keyId: 'key-001',
           algo: 'rsa' as 'eddsa_ed25519',
-          publicKeyBase64: 'test',
+          publicKeyBase64: PUBLIC_KEY,
           createdAt: '2025-01-01T00:00:00Z',
           status: 'active',
         },
@@ -121,7 +121,7 @@ describe('validateManifestStructure', () => {
         {
           keyId: 'key-001',
           algo: 'eddsa_ed25519',
-          publicKeyBase64: 'test',
+          publicKeyBase64: PUBLIC_KEY,
           createdAt: '2025-01-01T00:00:00Z',
           status: 'invalid' as 'active',
         },
@@ -170,79 +170,16 @@ describe('getKeyById', () => {
         {
           keyId: 'revoked-key',
           algo: 'eddsa_ed25519',
-          publicKeyBase64: 'test',
+          publicKeyBase64: PUBLIC_KEY,
           createdAt: '2024-01-01T00:00:00Z',
           status: 'revoked',
+          revokedAt: '2024-06-01T00:00:00Z',
         },
       ],
     });
+    expect(validateManifestStructure(manifest).valid).toBe(true);
     const key = getKeyById(manifest, 'revoked-key');
     expect(key).not.toBeNull();
     expect(key?.status).toBe('revoked');
-  });
-});
-
-describe('getActiveSigningKey', () => {
-  it('returns active key', () => {
-    const manifest = createValidManifest();
-    const key = getActiveSigningKey(manifest);
-    expect(key).not.toBeNull();
-    expect(key?.status).toBe('active');
-  });
-
-  it('returns null when no active keys', () => {
-    const manifest = createValidManifest({
-      keys: [
-        {
-          keyId: 'revoked-key',
-          algo: 'eddsa_ed25519',
-          publicKeyBase64: 'test',
-          createdAt: '2024-01-01T00:00:00Z',
-          status: 'revoked',
-        },
-      ],
-    });
-    const key = getActiveSigningKey(manifest);
-    expect(key).toBeNull();
-  });
-
-  it('excludes expired keys', () => {
-    const manifest = createValidManifest({
-      keys: [
-        {
-          keyId: 'expired-key',
-          algo: 'eddsa_ed25519',
-          publicKeyBase64: 'test',
-          createdAt: '2024-01-01T00:00:00Z',
-          expiresAt: '2024-06-01T00:00:00Z', // Past date
-          status: 'active',
-        },
-      ],
-    });
-    const key = getActiveSigningKey(manifest);
-    expect(key).toBeNull();
-  });
-
-  it('returns newest active key when multiple exist', () => {
-    const manifest = createValidManifest({
-      keys: [
-        {
-          keyId: 'old-key',
-          algo: 'eddsa_ed25519',
-          publicKeyBase64: 'old',
-          createdAt: '2024-01-01T00:00:00Z',
-          status: 'active',
-        },
-        {
-          keyId: 'new-key',
-          algo: 'eddsa_ed25519',
-          publicKeyBase64: 'new',
-          createdAt: '2025-01-01T00:00:00Z',
-          status: 'active',
-        },
-      ],
-    });
-    const key = getActiveSigningKey(manifest);
-    expect(key?.keyId).toBe('new-key');
   });
 });
