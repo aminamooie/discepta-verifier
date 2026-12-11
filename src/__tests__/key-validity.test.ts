@@ -172,6 +172,10 @@ describe('checkKeyValidity()', () => {
 });
 
 describe('manifest validation of key dates', () => {
+  // A generated key: 32 zero bytes, used here before, is a point of small order, which the
+  // manifest check refuses (see weak-keys.test.ts).
+  const publicKeyBase64 = makeKey('k1').publicKeyBase64;
+
   function manifestWith(key: Record<string, unknown>): string {
     return JSON.stringify({
       manifestVersion: 'keys.v1',
@@ -180,7 +184,7 @@ describe('manifest validation of key dates', () => {
         {
           keyId: 'k1',
           algo: 'eddsa_ed25519',
-          publicKeyBase64: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+          publicKeyBase64,
           createdAt: KEY_CREATED_AT,
           status: 'active',
           ...key,
