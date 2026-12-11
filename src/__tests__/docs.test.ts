@@ -367,6 +367,12 @@ describe('claims', () => {
     expect(flat(DOCS)).toContain('A failure, from `verify` or any other command, is one object of another shape:');
   });
 
+  it('say a usage error is reported like any other failure, with exit 1, and --help and --version exit 0', () => {
+    expect(flat(README)).toContain(
+      'A usage error is reported the same way, with exit 1: a missing argument or option value, an unknown option or command, or no command at all, whose details are the usage. `--help` and `--version` print to stdout and exit 0.'
+    );
+  });
+
   it('describe diff as it is: what it compares, and no drift class it does not check', () => {
     const diff = flat(section(DOCS, '## `diff` does not verify'));
     expect(diff).toContain('the finding counts (claims, assumptions, contradictions and questions)');

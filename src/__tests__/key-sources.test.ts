@@ -231,7 +231,7 @@ describe('built CLI: where keys come from', () => {
   it('keys pull has no default URL: --url is required (exit 1)', () => {
     const { status, stderr } = runCli(['keys', 'pull']);
     expect(status).toBe(1);
-    expect(stderr).toContain("required option '--url <url>'");
+    expect(stderr).toBe("✗ Required option '--url <url>' not specified\n");
   });
 
   it('keys pull refuses plain http to another host, before any network access and before saying it is fetching (exit 1)', () => {

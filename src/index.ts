@@ -44,7 +44,7 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { Command } from 'commander';
+import { Command, CommanderError } from 'commander';
 import { verifyCommand, type VerifyOptions } from './commands/verify.js';
 import { diffCommand, type DiffOptions } from './commands/diff.js';
 import {
@@ -72,6 +72,21 @@ const { version } = JSON.parse(
 ) as { version: string };
 
 const program = new Command();
+
+// Commander's own failures (a missing argument or option value, an unknown option or command,
+// no command at all) are reported like every other failure: "✗" and the message on stderr, or
+// one JSON object on stdout under --json. So Commander throws instead of exiting
+// (exitOverride), and what it would write to stderr, its error line or the usage it shows when
+// no command is given, is kept for stopCode (below) instead of written. Both are set before any
+// command is added, because each command copies them when it is created. --help and --version
+// still print to stdout and end with 0.
+let commanderText = '';
+program.exitOverride();
+program.configureOutput({
+  writeErr: (text) => {
+    commanderText += text;
+  },
+});
 
 // Configure program with global options
 // NOTE: --no-network uses Commander's negation pattern:
@@ -211,9 +226,14 @@ program
 // Parse and Execute
 // ============================================================================
 
-/** Whether this run asked for JSON output, read even when parsing stopped early. */
+/**
+ * Whether this run asked for JSON output. The program reads its own options (--json among
+ * them) from every argument before a "--", wherever they stand and whatever comes before
+ * them, and before any command reads its arguments: so this is known for every usage error a
+ * command reports.
+ */
 function jsonRequested(): boolean {
-  return (program.opts() as GlobalOptions).json === true || process.argv.slice(2).includes('--json');
+  return (program.opts() as GlobalOptions).json === true;
 }
 
 /**
@@ -222,6 +242,23 @@ function jsonRequested(): boolean {
  */
 function stopCode(error: unknown): ExitCode {
   if (error instanceof CommandExit) return error.code;
+  if (error instanceof CommanderError) {
+    // --help and --version have printed their text: not a failure.
+    if (error.exitCode === 0) return 0;
+    // A usage failure, exit 1.
+    if (error.code === 'commander.help') {
+      // No command given (`discepta-verifier` or `discepta-verifier keys` alone), or `help`
+      // named a command there is not: the details are the usage Commander shows, by line.
+      printFailure(jsonRequested(), 'Missing or unknown command', commanderText.trimEnd().split('\n'), 1);
+      return 1;
+    }
+    // Commander's message starts "error: ", and a suggestion such as "(Did you mean
+    // verify?)" may follow on a line of its own.
+    const [first, ...rest] = error.message.replace(/^error: /, '').split('\n');
+    const message = first.charAt(0).toUpperCase() + first.slice(1);
+    printFailure(jsonRequested(), message, rest.join(' '), 1);
+    return 1;
+  }
   printFailure(jsonRequested(), 'Unexpected error', error, 1);
   return 1;
 }

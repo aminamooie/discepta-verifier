@@ -221,7 +221,10 @@ only the exit code tells the result); and `--no-network`, which refuses
 Every command reports a failure the same way. Without `--json` it prints
 "✗" and the message on stderr. With `--json` it prints one object on stdout:
 `{"error": "<message>", "details": <more, only when there is more>, "exitCode": <code>}`.
-A success never has an `error` member.
+A success never has an `error` member. A usage error is reported the same way,
+with exit 1: a missing argument or option value, an unknown option or command,
+or no command at all, whose details are the usage. `--help` and `--version`
+print to stdout and exit 0.
 
 ## Examples
 
