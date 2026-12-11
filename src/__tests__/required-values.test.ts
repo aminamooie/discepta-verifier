@@ -2,9 +2,9 @@
  * A required root value must be present, not null and not "".
  *
  * The root writes a missing value, null and "" alike, as an empty line. v1 and v2 passed with
- * lineage.engineVersion, promptSetVersion or coreSchemaVersion missing or null (Codex run 2,
- * item 4), and every version passed with a lineage or document that was not a JSON object,
- * since every value in it then read as missing. The issuer has always written each required
+ * lineage.engineVersion, promptSetVersion or coreSchemaVersion missing or null, and every
+ * version passed with a lineage or document that was not a JSON object, since every value in
+ * it then read as missing. The issuer has always written each required
  * value as a non-empty string, inside JSON objects, so none of its certificates is refused.
  */
 
@@ -59,7 +59,7 @@ describe('built CLI: a required root value missing, null or ""', () => {
     return runCli(['verify', writeJson(dir, `cert-${counter}.json`, cert), '--manifest', manifestPath, ...(json ? ['--json'] : [])]);
   }
 
-  /** Codex's cases: the example certificate made v1 or v2, then sealed again with our key. */
+  /** The reported cases: the example certificate made v1 or v2, then sealed again with our key. */
   function legacyFromExample(version: 'v1' | 'v2', coreSchemaVersion: unknown): Json {
     const cert = JSON.parse(readFileSync(join(ROOT, 'examples', 'certificate.json'), 'utf-8')) as Json;
     cert.schemaVersion = `analysis.cert.${version}`;
@@ -80,7 +80,7 @@ describe('built CLI: a required root value missing, null or ""', () => {
     ['v1', undefined],
     ['v2', null],
     ['v2', undefined],
-  ] as const)("Codex's case: %s with lineage.coreSchemaVersion %s fails (exit 2)", (version, value) => {
+  ] as const)("the reported case: %s with lineage.coreSchemaVersion %s fails (exit 2)", (version, value) => {
     const cert = legacyFromExample(version, value);
     expect('coreSchemaVersion' in JSON.parse(JSON.stringify(cert.lineage))).toBe(value === null);
 
