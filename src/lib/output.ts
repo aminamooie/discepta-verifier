@@ -35,9 +35,23 @@ function hex(code: number, width: number): string {
   return code.toString(16).padStart(width, '0');
 }
 
-/** A value as one line of text that is safe to print to a terminal. */
+/**
+ * A value as text, without calling anything the value defines, so it never throws: a
+ * primitive as String() writes it, an object or array as its JSON text. (String() of an
+ * object calls its toString, which a value such as {"toString": null} makes throw.)
+ */
+function textOf(value: unknown): string {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return String(value);
+  try {
+    return JSON.stringify(value) ?? Object.prototype.toString.call(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
+}
+
+/** A value as one line of text that is safe to print to a terminal. Never throws. */
 export function clean(value: unknown): string {
-  return String(value).replace(UNSAFE, (c) => {
+  return textOf(value).replace(UNSAFE, (c) => {
     const code = c.codePointAt(0) ?? 0;
     if (code <= 0xff) return `\\x${hex(code, 2)}`;
     if (code <= 0xffff) return '\\' + `u${hex(code, 4)}`;

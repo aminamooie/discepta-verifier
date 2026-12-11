@@ -284,6 +284,18 @@ characters as JSON escapes (two for a character above U+FFFF), so a JSON
 parser still returns the exact values. The categories are those of the
 Unicode tables in the running Node.js.
 
+No value can make the output itself fail. The values the output reads for
+itself must have the type the issuer writes, or `verify` fails (exit 2)
+before it prints anything: the risk score, `findingsCore.metrics.riskScore`,
+a number; the key ID and the signature, `verification.signature.publicKeyId`
+and `signatureB64`, strings; and in v1 and v2 `issuedAt`, a string, which the
+key-validity check reads. Every other value is printed as it is, a string as
+text and anything else as its JSON text, and so is a value a failure message
+names. The output is built whole before any of it is printed, so a verdict
+never comes before a failure. A key manifest's `publishedAt`, which
+`keys list` and `keys pull` print, must be present and is printed the same
+way, whatever its type.
+
 ### Where the keys come from
 
 `verify` checks the signature with the manifest entry whose `keyId` matches the

@@ -388,6 +388,19 @@ describe('claims', () => {
     expect(flat(README)).toContain('a required value that is missing, `null` or `""`');
   });
 
+  it('say no value can make the output fail: which values must have the issuer type, and how the rest print', () => {
+    const printing = flat(section(DOCS, '### Printing untrusted text'));
+    expect(printing).toContain(
+      'No value can make the output itself fail. The values the output reads for itself must have the type the issuer writes, or `verify` fails (exit 2) before it prints anything: the risk score, `findingsCore.metrics.riskScore`, a number; the key ID and the signature, `verification.signature.publicKeyId` and `signatureB64`, strings; and in v1 and v2 `issuedAt`, a string, which the key-validity check reads.'
+    );
+    expect(printing).toContain(
+      'Every other value is printed as it is, a string as text and anything else as its JSON text, and so is a value a failure message names. The output is built whole before any of it is printed, so a verdict never comes before a failure.'
+    );
+    expect(printing).toContain(
+      "A key manifest's `publishedAt`, which `keys list` and `keys pull` print, must be present and is printed the same way, whatever its type."
+    );
+  });
+
   it('describe diff as it is: what it compares, and no drift class it does not check', () => {
     const diff = flat(section(DOCS, '## `diff` does not verify'));
     expect(diff).toContain('the finding counts (claims, assumptions, contradictions and questions)');

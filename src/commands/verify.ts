@@ -536,18 +536,21 @@ export async function verifyCommand(
       return;
     }
 
-    // Human output. Every certificate- or manifest-derived value goes through clean(). A pass
-    // with a qualification never gets an unqualified headline, and --quiet still prints the
-    // headline, every qualification, the coherence result, where the keys came from and the
-    // fingerprint: it leaves out only the field lists.
+    // Human output, built whole before any of it is printed: if building it failed, no
+    // verdict would have been printed ahead of the failure. Every certificate- or
+    // manifest-derived value goes through clean(). A pass with a qualification never gets an
+    // unqualified headline, and --quiet still prints the headline, every qualification, the
+    // coherence result, where the keys came from and the fingerprint: it leaves out only the
+    // field lists.
+    const lines: string[] = [];
     if (validity.revoked) {
-      console.log(chalk.yellow('! Signature and hashes check out, but the signing key is revoked'));
+      lines.push(chalk.yellow('! Signature and hashes check out, but the signing key is revoked'));
     } else if (!isV3) {
-      console.log(chalk.yellow(`! Signature and hashes check out, but ${clean(legacyGap)}`));
+      lines.push(chalk.yellow(`! Signature and hashes check out, but ${clean(legacyGap)}`));
     } else {
-      console.log(chalk.green('✓ Certificate verification successful'));
+      lines.push(chalk.green('✓ Certificate verification successful'));
     }
-    for (const warning of warnings) console.log(chalk.yellow(`  ! ${clean(warning)}`));
+    for (const warning of warnings) lines.push(chalk.yellow(`  ! ${clean(warning)}`));
     // A revoked key accepted by --allow-revoked never gets an unqualified "Verified:" label.
     const checkedLabel = validity.revoked ? 'Checked:     ' : 'Verified:    ';
     const coherenceLine = coherenceChecked
@@ -555,35 +558,31 @@ export async function verifyCommand(
       : null;
 
     if (globalOpts.quiet) {
-      if (coherenceLine) console.log(coherenceLine);
-      console.log(keySourceLine(report));
-      console.log(`  Fingerprint: ${clean(report.fingerprint)}`);
-      setExitCode(0);
-      return;
+      if (coherenceLine) lines.push(coherenceLine);
+      lines.push(keySourceLine(report));
+      lines.push(`  Fingerprint: ${clean(report.fingerprint)}`);
+    } else {
+      // Scope what this CLI run actually proved: "artifact integrity" for every version; v3
+      // adds an explicit claimLevel and the --check-coherence flag for review-record
+      // verification. Pipeline reproducibility is never proved here. See docs/certificates.md.
+      lines.push(`  Schema:       ${clean(certificate.schemaVersion)}`);
+      lines.push(
+        `  ${checkedLabel} artifact integrity ` +
+          chalk.dim(
+            isV3
+              ? '(the signature over the root, and the findings, core and ledger hashes recomputed from this file)'
+              : '(the signature over the root, and the findings and core hashes recomputed from this file)'
+          )
+      );
+      if (coherenceLine) lines.push(coherenceLine);
+      lines.push(
+        '  Not verified: pipeline reproducibility ' +
+          chalk.dim('(the analysis was not rerun; see docs/certificates.md)')
+      );
+      lines.push('', ...keyLines(report), '', ...coverageLines(coverage, certificate));
     }
 
-    // Scope what this CLI run actually proved: "artifact integrity" for every version; v3
-    // adds an explicit claimLevel and the --check-coherence flag for review-record
-    // verification. Pipeline reproducibility is never proved here. See docs/certificates.md.
-    console.log(`  Schema:       ${clean(certificate.schemaVersion)}`);
-    console.log(
-      `  ${checkedLabel} artifact integrity ` +
-        chalk.dim(
-          isV3
-            ? '(the signature over the root, and the findings, core and ledger hashes recomputed from this file)'
-            : '(the signature over the root, and the findings and core hashes recomputed from this file)'
-        )
-    );
-    if (coherenceLine) console.log(coherenceLine);
-    console.log(
-      '  Not verified: pipeline reproducibility ' +
-        chalk.dim('(the analysis was not rerun; see docs/certificates.md)')
-    );
-    console.log('');
-    for (const line of keyLines(report)) console.log(line);
-    console.log('');
-    for (const line of coverageLines(coverage, certificate)) console.log(line);
-
+    console.log(lines.join('\n'));
     setExitCode(0);
   } catch (error) {
     exitWithError('Verification failed', error, 1, globalOpts.json);

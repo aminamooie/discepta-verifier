@@ -21,6 +21,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { decodeCanonicalBase64, publicKeyProblem } from './crypto.js';
 import { sha256Hex } from './hash.js';
+import { quoted } from './schema.js';
 import { decodeUtf8Strict, parseStrictJson } from './strict-json.js';
 import { parseTimestamp } from './time.js';
 
@@ -170,7 +171,7 @@ export function validateManifestStructure(input: unknown): ValidationResult {
   if (!manifest.manifestVersion) {
     errors.push('manifestVersion is required');
   } else if (manifest.manifestVersion !== MANIFEST_SCHEMA_VERSION) {
-    errors.push(`manifestVersion must be '${MANIFEST_SCHEMA_VERSION}', got '${String(manifest.manifestVersion)}'`);
+    errors.push(`manifestVersion must be '${MANIFEST_SCHEMA_VERSION}', got ${quoted(manifest.manifestVersion)}`);
   }
 
   if (!manifest.publishedAt) {
@@ -206,7 +207,7 @@ export function validateManifestStructure(input: unknown): ValidationResult {
     if (!key.algo) {
       errors.push(`${prefix}.algo is required`);
     } else if (key.algo !== 'eddsa_ed25519') {
-      errors.push(`${prefix}.algo must be 'eddsa_ed25519', got '${String(key.algo)}'`);
+      errors.push(`${prefix}.algo must be 'eddsa_ed25519', got ${quoted(key.algo)}`);
     }
 
     if (key.publicKeyBase64 === undefined || key.publicKeyBase64 === null || key.publicKeyBase64 === '') {
@@ -261,7 +262,7 @@ export function validateManifestStructure(input: unknown): ValidationResult {
     if (!key.status) {
       errors.push(`${prefix}.status is required`);
     } else if (!VALID_KEY_STATUSES.includes(key.status as KeyStatus)) {
-      errors.push(`${prefix}.status must be one of [${VALID_KEY_STATUSES.join(', ')}], got '${String(key.status)}'`);
+      errors.push(`${prefix}.status must be one of [${VALID_KEY_STATUSES.join(', ')}], got ${quoted(key.status)}`);
     }
   });
 

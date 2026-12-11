@@ -19,6 +19,7 @@
  */
 
 import type { PublicKeyEntry } from './manifest.js';
+import { quoted } from './schema.js';
 import { parseTimestamp } from './time.js';
 
 export type KeyValidityFailureCode =
@@ -53,7 +54,9 @@ export function checkKeyValidity(
     return fail(
       'issued_at_unparseable',
       'Certificate issuedAt is not a timestamp the key-validity check can compare',
-      { issuedAt: String(issuedAt) }
+      // The schema has already refused an issuedAt that is not a string; quoted() keeps this
+      // message from throwing even so.
+      { issuedAt: typeof issuedAt === 'string' ? issuedAt : quoted(issuedAt) }
     );
   }
 

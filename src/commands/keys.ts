@@ -85,22 +85,24 @@ function statusNote(key: KeyView): string {
 }
 
 /** Human lines for a manifest's keys, every value cleaned. */
-function printKeys(keys: KeyView[]): void {
+function keyListLines(keys: KeyView[]): string[] {
+  const lines: string[] = [];
   for (const key of keys) {
     const status = key.expired ? `${key.status}, expired` : key.status;
-    console.log(`  ${chalk.bold(clean(key.keyId))}`);
-    console.log(`    Status:      ${getStatusColor(key)(clean(status))} ${chalk.dim(`(${statusNote(key)})`)}`);
-    console.log(`    Fingerprint: ${clean(key.fingerprint)}`);
-    console.log(`    Created:     ${clean(key.createdAt)}`);
+    lines.push(`  ${chalk.bold(clean(key.keyId))}`);
+    lines.push(`    Status:      ${getStatusColor(key)(clean(status))} ${chalk.dim(`(${statusNote(key)})`)}`);
+    lines.push(`    Fingerprint: ${clean(key.fingerprint)}`);
+    lines.push(`    Created:     ${clean(key.createdAt)}`);
     if (key.expiresAt) {
-      console.log(`    Expires:     ${clean(key.expiresAt)}`);
+      lines.push(`    Expires:     ${clean(key.expiresAt)}`);
     }
     if (key.revokedAt) {
-      console.log(`    Revoked:     ${clean(key.revokedAt)}`);
+      lines.push(`    Revoked:     ${clean(key.revokedAt)}`);
     }
   }
-  console.log('');
-  console.log(chalk.dim('  Trust rests on these fingerprints: compare them with ones the issuer publishes.'));
+  lines.push('');
+  lines.push(chalk.dim('  Trust rests on these fingerprints: compare them with ones the issuer publishes.'));
+  return lines;
 }
 
 /**
@@ -224,13 +226,18 @@ export async function keysListCommand(
         })
       );
     } else if (!globalOpts.quiet) {
-      // Every manifest-derived value goes through clean().
-      console.log(chalk.bold('Key Manifest'));
-      console.log(sourceLine(source));
-      console.log(`  Published: ${clean(manifest.publishedAt)}`);
-      console.log(`  Keys:      ${views.length}`);
-      console.log('');
-      printKeys(views);
+      // Every manifest-derived value goes through clean(), and the listing is built whole
+      // before any of it is printed. publishedAt is printed as it is, whatever its type.
+      console.log(
+        [
+          chalk.bold('Key Manifest'),
+          sourceLine(source),
+          `  Published: ${clean(manifest.publishedAt)}`,
+          `  Keys:      ${views.length}`,
+          '',
+          ...keyListLines(views),
+        ].join('\n')
+      );
     }
 
     // Set the code and return: exiting here would cut off a long listing written to a pipe.
@@ -272,13 +279,18 @@ export async function keysPullCommand(
         })
       );
     } else if (!globalOpts.quiet) {
-      console.log(chalk.green('✓ Manifest cached successfully'));
-      console.log(`  Location:  ${clean(cached.path)}`);
-      console.log(`  From:      ${clean(cached.pulledFrom.url)} at ${clean(cached.pulledFrom.fetchedAt)}`);
-      console.log(`  Published: ${clean(manifest.publishedAt)}`);
-      console.log(`  Keys:      ${views.length}`);
-      console.log('');
-      printKeys(views);
+      // Built whole before any of it is printed, so "✓" never comes before a failure.
+      console.log(
+        [
+          chalk.green('✓ Manifest cached successfully'),
+          `  Location:  ${clean(cached.path)}`,
+          `  From:      ${clean(cached.pulledFrom.url)} at ${clean(cached.pulledFrom.fetchedAt)}`,
+          `  Published: ${clean(manifest.publishedAt)}`,
+          `  Keys:      ${views.length}`,
+          '',
+          ...keyListLines(views),
+        ].join('\n')
+      );
     }
 
     setExitCode(0);

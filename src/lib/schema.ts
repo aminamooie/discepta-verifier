@@ -293,8 +293,14 @@ export function validateCertificateStructure(cert: unknown): ValidationResult {
   ];
   if (!validSchemaVersions.includes(c.schemaVersion as CertificateSchemaVersion)) {
     errors.push(
-      `schemaVersion must be one of [${validSchemaVersions.join(', ')}], got '${c.schemaVersion}'`
+      `schemaVersion must be one of [${validSchemaVersions.join(', ')}], got ${quoted(c.schemaVersion)}`
     );
+  }
+
+  // issuedAt is not signed in v1 and v2, but the key-validity check reads it. The issuer
+  // writes it as an ISO 8601 string.
+  if (typeof c.issuedAt !== 'string') {
+    errors.push(`issuedAt must be a string, not ${describeValue(c.issuedAt)}`);
   }
 
   // V2 certificates must have sourceLineage in lineage
@@ -353,26 +359,7 @@ export function validateCertificateStructure(cert: unknown): ValidationResult {
     validateFindingsCore(findingsCore, errors);
   }
 
-  // Validate verification structure
-  const verification = c.verification as Record<string, unknown>;
-  if (verification) {
-    const signature = verification.signature as Record<string, unknown>;
-    if (!signature) {
-      errors.push('verification.signature is required');
-    } else {
-      if (signature.algorithm !== CERTIFICATE_ALGORITHM) {
-        errors.push(
-          `verification.signature.algorithm must be '${CERTIFICATE_ALGORITHM}'`
-        );
-      }
-      if (!signature.publicKeyId) {
-        errors.push('verification.signature.publicKeyId is required');
-      }
-      if (!signature.signatureB64) {
-        errors.push('verification.signature.signatureB64 is required');
-      }
-    }
-  }
+  validateSignatureBlock(c.verification as Record<string, unknown>, errors);
 
   return withRootComponentChecks(c, { valid: errors.length === 0, errors });
 }
@@ -417,16 +404,24 @@ function validateFindingsCore(
       const f = finding as Record<string, unknown>;
       if (typeof f.id !== 'string' || !FINDING_ID_REGEX.test(f.id)) {
         errors.push(
-          `Invalid finding ID '${f.id}' in findingsCore.${arrayName} (expected format: C-001, A-001, X-001, Q-001)`
+          `Invalid finding ID ${quoted(f.id)} in findingsCore.${arrayName} (expected format: C-001, A-001, X-001, Q-001)`
         );
       }
     }
   }
 
-  // Validate metrics
+  // Validate metrics. The output prints the risk score, which the issuer always writes as a
+  // number: calculateRiskScore for findings, a rounded average heat score for Pre-Mortem.
   const metrics = findingsCore.metrics;
   if (!metrics || typeof metrics !== 'object') {
     errors.push('findingsCore.metrics is required');
+    return;
+  }
+  const riskScore = (metrics as Record<string, unknown>).riskScore;
+  if (riskScore === undefined) {
+    errors.push('findingsCore.metrics.riskScore is required');
+  } else if (typeof riskScore !== 'number') {
+    errors.push(`findingsCore.metrics.riskScore must be a number, not ${describeValue(riskScore)}`);
   }
 }
 
@@ -456,7 +451,7 @@ function validateCertificateV3Structure(c: Record<string, unknown>): ValidationR
 
   const validClaimLevels = [CLAIM_LEVEL_REVIEW_RECORD, CLAIM_LEVEL_PIPELINE_REPRODUCIBLE];
   if (!validClaimLevels.includes(c.claimLevel as ClaimLevel)) {
-    errors.push(`claimLevel must be one of [${validClaimLevels.join(', ')}], got '${c.claimLevel}'`);
+    errors.push(`claimLevel must be one of [${validClaimLevels.join(', ')}], got ${quoted(c.claimLevel)}`);
   }
 
   const document = c.document as Record<string, unknown>;
@@ -508,21 +503,33 @@ function validateCertificateV3Structure(c: Record<string, unknown>): ValidationR
     validateCandidateLedgerRows(c.candidateLedger, errors);
   }
 
-  const verification = c.verification as Record<string, unknown>;
-  if (verification) {
-    const signature = verification.signature as Record<string, unknown>;
-    if (!signature) {
-      errors.push('verification.signature is required');
-    } else {
-      if (signature.algorithm !== CERTIFICATE_ALGORITHM) {
-        errors.push(`verification.signature.algorithm must be '${CERTIFICATE_ALGORITHM}'`);
-      }
-      if (!signature.publicKeyId) errors.push('verification.signature.publicKeyId is required');
-      if (!signature.signatureB64) errors.push('verification.signature.signatureB64 is required');
-    }
-  }
+  validateSignatureBlock(c.verification as Record<string, unknown>, errors);
 
   return { valid: errors.length === 0, errors };
+}
+
+/**
+ * Validate verification.signature, the same in every version. The issuer writes the key ID
+ * and the signature as strings; the output prints the key ID and the signature check reads
+ * the signature, so either one in any other type fails here (exit 2).
+ */
+function validateSignatureBlock(verification: Record<string, unknown>, errors: string[]): void {
+  const signature = verification.signature as Record<string, unknown>;
+  if (!signature) {
+    errors.push('verification.signature is required');
+    return;
+  }
+  if (signature.algorithm !== CERTIFICATE_ALGORITHM) {
+    errors.push(`verification.signature.algorithm must be '${CERTIFICATE_ALGORITHM}'`);
+  }
+  for (const field of ['publicKeyId', 'signatureB64']) {
+    const value = signature[field];
+    if (value === undefined || value === null || value === '') {
+      errors.push(`verification.signature.${field} is required`);
+    } else if (typeof value !== 'string') {
+      errors.push(`verification.signature.${field} must be a string, not ${describeValue(value)}`);
+    }
+  }
 }
 
 /**
@@ -661,10 +668,22 @@ function rootValueAt(c: Record<string, unknown>, path: string[]): unknown {
 }
 
 function describeValue(value: unknown): string {
+  if (value === null) return 'null';
   if (Array.isArray(value)) return 'an array';
   if (value !== null && typeof value === 'object') return 'an object';
   const text = JSON.stringify(value) ?? String(value);
   return `${typeof value} ${text.length > 60 ? `${text.slice(0, 60)}...` : text}`;
+}
+
+/**
+ * A value from a certificate or manifest, for a message: a string in single quotes, anything
+ * else as its JSON text, cut at 60 characters. Never throws, where a template literal would
+ * for an object such as {"toString": null}.
+ */
+export function quoted(value: unknown): string {
+  if (typeof value === 'string') return `'${value}'`;
+  const text = JSON.stringify(value) ?? String(value);
+  return text.length > 60 ? `${text.slice(0, 60)}...` : text;
 }
 
 function codePoint(code: number): string {
