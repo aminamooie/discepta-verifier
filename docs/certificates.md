@@ -47,7 +47,21 @@ its issuer claims: `review_record` or `pipeline_reproducible` (see
    so `"title"` and its escaped spellings are the same name), a number too
    large to represent (such as `1e400`), and, inside `findingsCore` and
    `candidateLedger`, an integer beyond 2^53 - 1 whose digits would read back
-   as a different number, all fail.
+   as a different number, all fail. So does an array or object nested deeper
+   than 64 levels, counting the top-level object as level 1; the message gives
+   the limit and the path to the first value past it. The check runs while the
+   file is read, before any step that walks the value recursively. The
+   issuer's code at commit 5e295dc4 nests 5 levels at most. Its certificate
+   builder and generator (`src/lib/certificates/builder.ts` and
+   `generator.ts`) write the parts its certificate types define (`schema.ts`
+   there), and the deepest values are a finding's `evidence`, `claimIds` or
+   `targets` list and a ledger row's `raw_candidate_json` with its
+   `severityInputs` or its list of links, a shape set by the strict output
+   schemas the issuer gives the model
+   (`src/lib/ai/contracts/structural-findings-v1.ts`). The key manifest
+   format nests 3 levels: the manifest, `keys`, a key (`src/lib/manifest.ts`
+   in this repository). The limit is more than 12 times 5. A key manifest
+   nested too deep fails the same way, with exit 7.
 2. Check the structure (exit 2): required fields, hash formats (`sha256:` and
    64 lowercase hex digits), finding IDs (`C-001`, `A-001`, `X-001`,
    `Q-001`), the v2 source lineage, for v3 the claim level, the lineage
@@ -248,12 +262,12 @@ signature (could have been changed after signing)" gives the number of fields
 first, then the fields the certificate format defines, such as
 `document.filename`, then, under "Not part of the certificate format", every
 field the file adds that the format does not define. No field is left out,
-however many there are. Two things are shortened. A value longer than 200
-characters shows its first 200 and its length; `--json` gives it whole. A
-value nested more than 64 levels deep shows, in both outputs, as one entry at
-that depth: "[nested more than 64 levels deep; not shown]". A key that is not
-a plain identifier is quoted as JSON in its path, so a top-level key named
-`hashes.coreHash` shows as `["hashes.coreHash"]`, never as the signed
+however many there are. One thing is shortened: a value longer than 200
+characters shows its first 200 and its length; `--json` gives it whole.
+Nesting is never cut short: a file nested deeper than 64 levels is refused
+when it is read (step 1), so every field shows at its full path. A key that
+is not a plain identifier is quoted as JSON in its path, so a top-level key
+named `hashes.coreHash` shows as `["hashes.coreHash"]`, never as the signed
 `hashes.coreHash`.
 
 `--json` output carries the same: `verdict`, `warnings`, `coveredBySignature`
@@ -405,9 +419,10 @@ document hash differs; otherwise it exits 0. It also reports whether
 `findingsCore` differs, the finding counts (claims, assumptions,
 contradictions and questions), and whether the engine or prompt-set version
 differs, and with `--verbose` it names, by ID, the findings added, removed or
-changed (the same ID with different content). It checks the structure of
-both files but no signature and no hash, so a stored hash need not match the
-file it sits in: run `verify` on both certificates first. When the findings
+changed (the same ID with different content). It reads both files as step 1
+of `verify` does and checks the structure of both (exit 2), but no signature
+and no hash, so a stored hash need not match the file it sits in: run
+`verify` on both certificates first. When the findings
 differ but the stored core hashes do not, or the core hashes differ over the
 same findings and versions, `diff` warns that at least one of the files would
 fail `verify`.

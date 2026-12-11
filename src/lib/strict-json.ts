@@ -16,7 +16,10 @@
  * with its path and its text. Callers then read the value with JSON.parse: once the scan has
  * passed, the two agree.
  *
- * The scan is iterative, so deep nesting cannot overflow the call stack.
+ * The scan is iterative, so deep nesting cannot overflow the call stack. It also refuses an
+ * array or object nested deeper than MAX_JSON_DEPTH levels, so nothing that later walks the
+ * value recursively (canonical JSON, the structure checks, the output) can run out of stack
+ * on it.
  *
  * Before any of this, `decodeUtf8Strict` turns the file's bytes into text, refusing bytes that
  * are not UTF-8 instead of replacing them with U+FFFD.
@@ -38,7 +41,25 @@ export type JsonScanReason =
   | 'duplicate_member'
   | 'non_finite_number'
   | 'number_changes_when_read'
+  | 'too_deep'
   | 'invalid_utf8';
+
+/**
+ * The deepest an array or object may be nested, counting the top-level value as level 1.
+ *
+ * The issuer nests 5 levels at most (its code at commit 5e295dc4: the certificate builder and
+ * generator in src/lib/certificates/, the types they write, in schema.ts there and in
+ * src/lib/db/schema-types.ts, and the step schemas in
+ * src/lib/ai/contracts/structural-findings-v1.ts): a finding's `evidence`, `claimIds` or
+ * `targets` list (certificate, findingsCore, claims, the finding, the list), and a ledger
+ * row's raw candidate with its `severityInputs` or link list (certificate, candidateLedger,
+ * the row, raw_candidate_json, the object or list). A key manifest nests 3 levels (manifest,
+ * keys, a key; the types in manifest.ts). 64 is more than 12 times 5, and leaves 60 levels
+ * under raw_candidate_json, where the issuer keeps each candidate as the model returned it
+ * (rawCandidateJson in src/lib/ai/compiler/compile-candidates.ts), so its depth comes from
+ * the output schema the model answers to rather than from the issuer's own types.
+ */
+export const MAX_JSON_DEPTH = 64;
 
 export class JsonScanError extends Error {
   constructor(
@@ -77,7 +98,8 @@ interface Frame {
 
 /**
  * Check `text` as strict JSON and list its numbers. Throws JsonScanError on a syntax error,
- * a repeated member name or a number that is not finite once read.
+ * a repeated member name, a number that is not finite once read, or an array or object
+ * nested deeper than MAX_JSON_DEPTH levels.
  */
 export function scanJson(text: string): { numbers: JsonNumber[] } {
   const n = text.length;
@@ -158,6 +180,11 @@ export function scanJson(text: string): { numbers: JsonNumber[] } {
     const c = text[i];
     let completed = true;
     if (c === '{' || c === '[') {
+      // This container is at level stack.length + 1. An empty one counts too. The check is a
+      // comparison in this loop, so a file of any depth stops here, at level MAX_JSON_DEPTH + 1.
+      if (stack.length >= MAX_JSON_DEPTH) {
+        fail(`JSON nested deeper than ${MAX_JSON_DEPTH} levels`, 'too_deep');
+      }
       i += 1;
       skipWhitespace();
       const close = c === '{' ? '}' : ']';

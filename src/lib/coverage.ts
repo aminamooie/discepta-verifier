@@ -188,6 +188,11 @@ export function renderPath(segments: readonly PathSegment[]): string {
     .join('');
 }
 
+/**
+ * A backstop for the walk below. The CLI never reaches it: reading the file refuses anything
+ * nested deeper than MAX_JSON_DEPTH levels (strict-json.ts), so no path here is longer than 64
+ * segments.
+ */
 const MAX_DEPTH = 64;
 
 /** Visit every leaf: scalars, empty arrays and empty objects. */

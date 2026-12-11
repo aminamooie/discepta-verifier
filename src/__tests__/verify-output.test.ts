@@ -3,8 +3,8 @@
  *
  * - Every field the signature does not cover is listed: the count first, the fields of the
  *   certificate format next, then any field the file added. No field is left out; a value past
- *   200 characters is shortened, with its length, and anything nested more than 64 levels deep
- *   is one entry saying so.
+ *   200 characters is shortened, with its length. A value nested as deep as reading the file
+ *   allows, 64 levels, is listed at its full path; one level more is refused when read.
  * - A passing --check-coherence says so, naming the document.
  * - A qualified pass says so first, and --quiet keeps it: a revoked key under
  *   --allow-revoked, a v1 or v2 certificate's unsigned fields, a pipeline_reproducible claim.
@@ -77,18 +77,26 @@ describe('built CLI: verify output', () => {
     expect(json.notCoveredBySignature.note).toBe(long);
   });
 
-  it('shows anything nested more than 64 levels deep as one entry saying so, in both outputs', () => {
-    let deep: unknown = 'bottom';
-    for (let i = 0; i < 70; i += 1) deep = { a: deep };
-    const certPath = writeJson(dir, 'deep.json', { ...seal(v3Cert(), key), deep });
-    const marker = '[nested more than 64 levels deep; not shown]';
-    const at = ['deep', ...Array<string>(64).fill('a')].join('.');
+  it('lists a value nested 64 levels deep at its full path, in both outputs; one level more is refused (exit 2)', () => {
+    const nest = (objects: number): unknown => {
+      let deep: unknown = 'bottom';
+      for (let i = 0; i < objects; i += 1) deep = { a: deep };
+      return deep;
+    };
+    // The certificate is level 1, so 63 objects under "deep" reach level 64.
+    const certPath = writeJson(dir, 'deep.json', { ...seal(v3Cert(), key), deep: nest(63) });
+    const at = ['deep', ...Array<string>(63).fill('a')].join('.');
     const { status, stdout } = runCli(['verify', certPath, '--manifest', manifestPath]);
     expect(status).toBe(0);
-    expect(stdout).toContain(`${at}  ${marker}`);
-    expect(stdout).not.toContain('bottom');
+    expect(stdout).toContain(`${at}  bottom`);
+    expect(stdout).not.toContain('not shown');
     const json = JSON.parse(runCli(['verify', certPath, '--manifest', manifestPath, '--json']).stdout);
-    expect(json.notCoveredBySignature).toMatchObject({ [at]: marker });
+    expect(json.notCoveredBySignature).toMatchObject({ [at]: 'bottom' });
+
+    const tooDeep = writeJson(dir, 'too-deep.json', { ...seal(v3Cert(), key), deep: nest(64) });
+    const refused = runCli(['verify', tooDeep, '--manifest', manifestPath]);
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain(`JSON nested deeper than 64 levels (at $.${at}, character `);
   });
 
   it('a passing --check-coherence says so, naming the document', () => {

@@ -96,10 +96,11 @@ describe('scanJson()', () => {
     }
   });
 
-  it('scans deeply nested input without exhausting the call stack', () => {
+  it('reads nesting up to the limit, and stops deeper input at the limit without exhausting the call stack', () => {
+    expect(reasonOf('['.repeat(64) + ']'.repeat(64))).toBeNull();
+    expect(reasonOf('['.repeat(64) + ']'.repeat(63))).toBe('syntax');
     const depth = 100_000;
-    expect(reasonOf('['.repeat(depth) + ']'.repeat(depth))).toBeNull();
-    expect(reasonOf('['.repeat(depth) + ']'.repeat(depth - 1))).toBe('syntax');
+    expect(reasonOf('['.repeat(depth) + ']'.repeat(depth))).toBe('too_deep');
   });
 });
 

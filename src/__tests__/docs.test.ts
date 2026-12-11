@@ -1,7 +1,8 @@
 /**
  * What the README and docs/certificates.md say, checked against the code wherever the code
  * can answer: the canonical-JSON example, the escaped character categories, which v3 root
- * values are optional, the timestamp forms, the claim levels and the cache's source record.
+ * values are optional, the timestamp forms, the claim levels, the nesting limit and the
+ * cache's source record.
  * Where the point is wording (an over-claim removed, a term defined, a limit stated), the
  * test pins the wording.
  */
@@ -19,9 +20,10 @@ import {
   CLAIM_LEVEL_REVIEW_RECORD,
   validateCertificateStructure,
 } from '../lib/schema.js';
+import { MAX_JSON_DEPTH } from '../lib/strict-json.js';
 import { parseTimestamp } from '../lib/time.js';
 
-const read = (path: string) => readFileSync(join(ROOT, path), 'utf-8');
+const read =(path: string) => readFileSync(join(ROOT, path), 'utf-8');
 const README = read('README.md');
 const DOCS = read('docs/certificates.md');
 /** Text with every run of whitespace made one space, so line breaks do not matter. */
@@ -111,6 +113,25 @@ describe('reading files', () => {
     expect(flat(DOCS)).toContain('is decoded as the issuer decodes it, which does replace such bytes');
     expect(flat(section(README, '## Exit codes'))).toContain('for example bytes that are not UTF-8,');
     expect(flat(section(README, '## Exit codes'))).toContain('including bytes that are not UTF-8,');
+  });
+
+  it('states the nesting limit the code applies, with the issuer depth it was set against and both exit codes', () => {
+    expect(MAX_JSON_DEPTH).toBe(64);
+    expect(flat(DOCS)).toContain(
+      `So does an array or object nested deeper than ${MAX_JSON_DEPTH} levels, counting the top-level object as ` +
+        'level 1; the message gives the limit and the path to the first value past it. The check runs while the ' +
+        "file is read, before any step that walks the value recursively. The issuer's code at commit 5e295dc4 " +
+        'nests 5 levels at most. Its certificate builder and generator (`src/lib/certificates/builder.ts` and ' +
+        '`generator.ts`) write the parts its certificate types define'
+    );
+    expect(flat(DOCS)).toContain(
+      'The key manifest format nests 3 levels: the manifest, `keys`, a key (`src/lib/manifest.ts` in this ' +
+        'repository). The limit is more than 12 times 5. A key manifest nested too deep fails the same way, with exit 7.'
+    );
+    const exit2 = README.split('\n').find((line) => line.startsWith('| 2 |')) ?? '';
+    const exit7 = README.split('\n').find((line) => line.startsWith('| 7 |')) ?? '';
+    expect(exit2).toContain(`a number out of range, an array or object nested deeper than ${MAX_JSON_DEPTH} levels,`);
+    expect(exit7).toContain(`including bytes that are not UTF-8, an array or object nested deeper than ${MAX_JSON_DEPTH} levels,`);
   });
 });
 
@@ -351,13 +372,15 @@ describe('claims', () => {
     expect(flat(DOCS)).toContain('`keys list` lists every key in the manifest with its fingerprint, including expired and revoked keys');
   });
 
-  it('say what the field list shortens: long values and deep nesting', () => {
+  it('say what the field list shortens: long values only, since reading the file refuses deeper nesting', () => {
     expect(flat(DOCS)).toContain(
-      'A value longer than 200 characters shows its first 200 and its length; `--json` gives it whole.'
+      'One thing is shortened: a value longer than 200 characters shows its first 200 and its length; `--json` gives it whole.'
     );
     expect(flat(DOCS)).toContain(
-      'A value nested more than 64 levels deep shows, in both outputs, as one entry at that depth: "[nested more than 64 levels deep; not shown]".'
+      `Nesting is never cut short: a file nested deeper than ${MAX_JSON_DEPTH} levels is refused when it is read ` +
+        '(step 1), so every field shows at its full path.'
     );
+    expect(flat(DOCS)).not.toContain('not shown]');
   });
 
   it('give the one JSON failure shape every command uses', () => {
@@ -405,6 +428,8 @@ describe('claims', () => {
     const diff = flat(section(DOCS, '## `diff` does not verify'));
     expect(diff).toContain('the finding counts (claims, assumptions, contradictions and questions)');
     expect(diff).toContain('names, by ID, the findings added, removed or changed');
-    expect(diff).toContain('checks the structure of both files but no signature and no hash');
+    expect(diff).toContain(
+      'It reads both files as step 1 of `verify` does and checks the structure of both (exit 2), but no signature and no hash'
+    );
   });
 });

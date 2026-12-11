@@ -155,11 +155,11 @@ signer's word.
 | --- | --- |
 | 0 | Success (for `diff`: no structural drift) |
 | 1 | Usage or other error, including `--check-coherence` on a v1 or v2 certificate or a PDF or DOCX source, and a `keys` URL that is not https (or http for localhost) |
-| 2 | The certificate is not strict JSON or its structure is invalid: for example bytes that are not UTF-8, a member name given twice, a number out of range, a root value that could be read two ways, a required value that is missing, `null` or `""`, two ledger rows with the same step and ordinal, or a key named `__proto__` in the hashed data, which the issuer's hash skips. Also a `keys` URL with a username or password in it, and `reproduce`, always |
+| 2 | The certificate is not strict JSON or its structure is invalid: for example bytes that are not UTF-8, a member name given twice, a number out of range, an array or object nested deeper than 64 levels, a root value that could be read two ways, a required value that is missing, `null` or `""`, two ledger rows with the same step and ordinal, or a key named `__proto__` in the hashed data, which the issuer's hash skips. Also a `keys` URL with a username or password in it, and `reproduce`, always |
 | 3 | A signature, hash or coherence check failed, including a signature not in its canonical form |
 | 4 | The signing key was not valid at `issuedAt`: revoked, or outside its validity window |
 | 5 | `diff`: structural drift (the stored core hash or document hash differs) |
-| 7 | The key manifest cannot be read or is invalid, including bytes that are not UTF-8, a `keyId` or public key listed twice, or a public key of small order or not in canonical form |
+| 7 | The key manifest cannot be read or is invalid, including bytes that are not UTF-8, an array or object nested deeper than 64 levels, a `keyId` or public key listed twice, or a public key of small order or not in canonical form |
 | 9 | No key manifest (no `--manifest` and nothing cached, for `verify` and `keys list`), a fetch refused by `--no-network`, or a network error in `keys pull` or `keys list --url` |
 
 ## Limits
