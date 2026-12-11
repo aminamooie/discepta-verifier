@@ -88,7 +88,11 @@ describe('built CLI: a manifest URL with credentials or a token', () => {
         res.end();
       }
     });
-    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    // Fail at once with the listen error (a port refused, say), not with a hook timeout.
+    await new Promise<void>((done, fail) => {
+      server.once('error', fail);
+      server.listen(0, '127.0.0.1', () => done());
+    });
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
 

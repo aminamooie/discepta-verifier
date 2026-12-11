@@ -107,7 +107,11 @@ describe('built CLI: where keys come from', () => {
         res.end();
       }
     });
-    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    // Fail at once with the listen error (a port refused, say), not with a hook timeout.
+    await new Promise<void>((done, fail) => {
+      server.once('error', fail);
+      server.listen(0, '127.0.0.1', () => done());
+    });
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
 
@@ -243,7 +247,10 @@ describe('built CLI: where keys come from', () => {
 
   it('keys pull: an unreachable server exits 9', async () => {
     const closed = createServer();
-    await new Promise<void>((done) => closed.listen(0, '127.0.0.1', done));
+    await new Promise<void>((done, fail) => {
+      closed.once('error', fail);
+      closed.listen(0, '127.0.0.1', () => done());
+    });
     const port = (closed.address() as AddressInfo).port;
     await new Promise<void>((done) => closed.close(() => done()));
     const { status } = await runCliAsync(['keys', 'pull', '--url', `http://127.0.0.1:${port}/keys.json`]);
