@@ -214,6 +214,14 @@ refuses (exit 2) a certificate whose root values could be read two ways:
 An absent value, `null` and an empty string are all written as the empty
 string, and so give the same root. That is how the issuer writes an optional
 value it does not have; [Recipes](#recipes) lists which values are optional.
+A required value can be none of the three: `verify` refuses (exit 2) a
+certificate in which one is absent, `null` or `""`, because the root could not
+tell it from a value left out. The issuer has always written every required
+value, the method versions of v1 and v2 among them (`engineVersion`,
+`promptSetVersion`, `coreSchemaVersion`), as a string that is not empty.
+`verify` also refuses a `document`, `lineage`, `hashes`, `findingsCore` or
+`verification` that is not a JSON object, since every value in it would read
+as absent.
 
 The signature block, `verification.signature` (`algorithm`, `publicKeyId`,
 `signatureB64`), is not in the root. `publicKeyId` only picks the key;
@@ -434,8 +442,8 @@ For anyone writing a second implementation.
 - Root hash: the values below joined with `"\n"`, then `"sha256:"` and the hex
   SHA-256 of that string.
   - v1: `schemaVersion`, `coreHash`, `engineVersion`, `promptSetVersion`,
-    `coreSchemaVersion`.
-  - v2: the v1 values, then `sourceAnalysisId`, `sourceCoreHash`, both
+    `coreSchemaVersion`, all required.
+  - v2: the v1 values, then `sourceAnalysisId`, `sourceCoreHash`, all
     required.
   - v3: `schemaVersion`, `claimLevel`, `issuedAt`, `analysisId`,
     `documentHash`, `byteSize`, `canonicalTextHash`, `textExtractorVersion`,
@@ -450,8 +458,9 @@ For anyone writing a second implementation.
     the source lineage (`lineage.sourceLineage`, and either of its two values)
     are optional; every other value is required.
   - A missing optional value, `null` and the empty string are all written as
-    the empty string; a byte size is written in decimal. See
-    [Root values](#root-values) for the types each value must have.
+    the empty string; a byte size is written in decimal. A required value
+    must be none of the three (exit 2). See [Root values](#root-values) for
+    the types each value must have.
 - Signature: a detached Ed25519 signature over the UTF-8 bytes of the root hash
   string, `sha256:` prefix included, as standard padded base64 (RFC 4648,
   section 4) of its 64 bytes, with S below the group order (RFC 8032, section

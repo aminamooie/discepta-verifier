@@ -373,6 +373,21 @@ describe('claims', () => {
     );
   });
 
+  it('say a required root value may not be absent, null or "", and why, with the v1 and v2 values required', () => {
+    const rootValues = flat(section(DOCS, '### Root values'));
+    expect(rootValues).toContain(
+      'A required value can be none of the three: `verify` refuses (exit 2) a certificate in which one is absent, `null` or `""`, because the root could not tell it from a value left out. The issuer has always written every required value, the method versions of v1 and v2 among them (`engineVersion`, `promptSetVersion`, `coreSchemaVersion`), as a string that is not empty.'
+    );
+    expect(rootValues).toContain(
+      '`verify` also refuses a `document`, `lineage`, `hashes`, `findingsCore` or `verification` that is not a JSON object, since every value in it would read as absent.'
+    );
+    const recipes = flat(section(DOCS, '## Recipes'));
+    expect(recipes).toContain('- v1: `schemaVersion`, `coreHash`, `engineVersion`, `promptSetVersion`, `coreSchemaVersion`, all required.');
+    expect(recipes).toContain('- v2: the v1 values, then `sourceAnalysisId`, `sourceCoreHash`, all required.');
+    expect(recipes).toContain('A required value must be none of the three (exit 2).');
+    expect(flat(README)).toContain('a required value that is missing, `null` or `""`');
+  });
+
   it('describe diff as it is: what it compares, and no drift class it does not check', () => {
     const diff = flat(section(DOCS, '## `diff` does not verify'));
     expect(diff).toContain('the finding counts (claims, assumptions, contradictions and questions)');

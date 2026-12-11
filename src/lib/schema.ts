@@ -220,6 +220,28 @@ export interface ValidationResult {
   errors: string[];
 }
 
+/** The top-level fields that hold other fields. Each must be a JSON object. */
+const CONTAINER_FIELDS = ['document', 'lineage', 'hashes', 'findingsCore', 'verification'];
+
+/**
+ * Check the top-level fields a certificate requires. A required field must be present, and
+ * neither null nor "": the root writes a missing value, null and "" alike, so a required value
+ * left empty would pass as if it were there. A field that holds others must be a JSON object,
+ * or every value in it would be read as missing.
+ */
+function requiredFieldErrors(c: Record<string, unknown>, fields: string[]): string[] {
+  const errors: string[] = [];
+  for (const field of fields) {
+    const value = c[field];
+    if (value === undefined || value === null || value === '') {
+      errors.push(`${field} is required`);
+    } else if (CONTAINER_FIELDS.includes(field) && (typeof value !== 'object' || Array.isArray(value))) {
+      errors.push(`${field} must be an object, not ${describeValue(value)}`);
+    }
+  }
+  return errors;
+}
+
 /**
  * Validate certificate structure without cryptographic verification.
  *
@@ -256,11 +278,7 @@ export function validateCertificateStructure(cert: unknown): ValidationResult {
     'verification',
   ];
 
-  for (const field of requiredFields) {
-    if (c[field] === undefined || c[field] === null) {
-      errors.push(`${field} is required`);
-    }
-  }
+  errors.push(...requiredFieldErrors(c, requiredFields));
 
   // If missing critical fields, return early
   if (errors.length > 0) {
@@ -287,7 +305,9 @@ export function validateCertificateStructure(cert: unknown): ValidationResult {
       if (!sourceLineage) {
         errors.push('lineage.sourceLineage is required for v2 certificates');
       } else {
-        if (typeof sourceLineage.sourceAnalysisId !== 'string') {
+        // The issuer writes the earlier analysis's ID here. "" would reach the root as a
+        // missing value does.
+        if (typeof sourceLineage.sourceAnalysisId !== 'string' || sourceLineage.sourceAnalysisId.length === 0) {
           errors.push('lineage.sourceLineage.sourceAnalysisId is required');
         }
         validateHashField(sourceLineage, 'sourceCoreHash', errors);
@@ -309,12 +329,21 @@ export function validateCertificateStructure(cert: unknown): ValidationResult {
     validateHashField(document, 'documentHash', errors);
   }
 
-  // Validate lineage hashes
+  // Validate lineage hashes and the method versions
   const lineage = c.lineage as Record<string, unknown>;
   if (lineage) {
     validateHashField(lineage, 'promptSetHash', errors);
     if (lineage.manifestHash !== undefined) {
       validateHashField(lineage, 'manifestHash', errors);
+    }
+    // Root values, all three required, as in v3. Every issuer since the first has written
+    // each as a non-empty string: the engine version, the prompt-set version, and the core
+    // schema version ('v1', from January 2026 'v2'). Absent, null and "" would all reach the
+    // root as "".
+    for (const v of ['engineVersion', 'promptSetVersion', 'coreSchemaVersion']) {
+      if (typeof lineage[v] !== 'string' || (lineage[v] as string).length === 0) {
+        errors.push(`lineage.${v} is required`);
+      }
     }
   }
 
@@ -422,9 +451,7 @@ function validateCertificateV3Structure(c: Record<string, unknown>): ValidationR
     'candidateLedger',
     'verification',
   ];
-  for (const field of requiredFields) {
-    if (c[field] === undefined || c[field] === null) errors.push(`${field} is required`);
-  }
+  errors.push(...requiredFieldErrors(c, requiredFields));
   if (errors.length > 0) return { valid: false, errors };
 
   const validClaimLevels = [CLAIM_LEVEL_REVIEW_RECORD, CLAIM_LEVEL_PIPELINE_REPRODUCIBLE];
