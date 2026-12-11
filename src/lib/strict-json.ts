@@ -17,6 +17,9 @@
  * passed, the two agree.
  *
  * The scan is iterative, so deep nesting cannot overflow the call stack.
+ *
+ * Before any of this, `decodeUtf8Strict` turns the file's bytes into text, refusing bytes that
+ * are not UTF-8 instead of replacing them with U+FFFD.
  */
 
 export type JsonPath = ReadonlyArray<string | number>;
@@ -30,7 +33,12 @@ export interface JsonNumber {
   offset: number;
 }
 
-export type JsonScanReason = 'syntax' | 'duplicate_member' | 'non_finite_number' | 'number_changes_when_read';
+export type JsonScanReason =
+  | 'syntax'
+  | 'duplicate_member'
+  | 'non_finite_number'
+  | 'number_changes_when_read'
+  | 'invalid_utf8';
 
 export class JsonScanError extends Error {
   constructor(
@@ -223,4 +231,68 @@ export function parseStrictJson(text: string): { value: unknown; numbers: JsonNu
   const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const { numbers } = scanJson(body);
   return { value: JSON.parse(body) as unknown, numbers };
+}
+
+// ============================================================================
+// UTF-8
+// ============================================================================
+
+/** For each lead byte, the length of its sequence and the allowed range of the byte after it. */
+function utf8Lead(byte: number): { length: number; low: number; high: number } | null {
+  if (byte >= 0xc2 && byte <= 0xdf) return { length: 2, low: 0x80, high: 0xbf };
+  if (byte === 0xe0) return { length: 3, low: 0xa0, high: 0xbf }; // no overlong forms
+  if (byte === 0xed) return { length: 3, low: 0x80, high: 0x9f }; // no surrogates
+  if (byte >= 0xe1 && byte <= 0xef) return { length: 3, low: 0x80, high: 0xbf };
+  if (byte === 0xf0) return { length: 4, low: 0x90, high: 0xbf }; // no overlong forms
+  if (byte >= 0xf1 && byte <= 0xf3) return { length: 4, low: 0x80, high: 0xbf };
+  if (byte === 0xf4) return { length: 4, low: 0x80, high: 0x8f }; // nothing above U+10FFFF
+  return null;
+}
+
+/**
+ * Where the first byte sequence that is not UTF-8 starts in `bytes`, or -1 when every byte is
+ * part of a well-formed UTF-8 character (Unicode, Table 3-7: no overlong form, no surrogate,
+ * nothing above U+10FFFF, no stray continuation byte, no character cut short).
+ */
+export function firstInvalidUtf8(bytes: Uint8Array): number {
+  let i = 0;
+  while (i < bytes.length) {
+    const byte = bytes[i];
+    if (byte < 0x80) {
+      i += 1;
+      continue;
+    }
+    const lead = utf8Lead(byte);
+    if (lead === null || i + lead.length > bytes.length) return i;
+    if (bytes[i + 1] < lead.low || bytes[i + 1] > lead.high) return i;
+    for (let k = 2; k < lead.length; k += 1) {
+      if (bytes[i + k] < 0x80 || bytes[i + k] > 0xbf) return i;
+    }
+    i += lead.length;
+  }
+  return -1;
+}
+
+/**
+ * Decode a certificate's or a manifest's bytes as UTF-8 with a fatal decoder. A byte sequence
+ * that is not UTF-8 is refused (JsonScanError, reason 'invalid_utf8', with its byte offset)
+ * rather than read as U+FFFD: otherwise a byte such as FF could stand where the signed text had
+ * U+FFFD, and two different files would read as the same text. A leading byte-order mark is
+ * kept, for parseStrictJson to allow one.
+ */
+export function decodeUtf8Strict(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    const offset = firstInvalidUtf8(bytes);
+    const shown = Array.from(bytes.subarray(Math.max(offset, 0), Math.max(offset, 0) + 4), (b) =>
+      b.toString(16).padStart(2, '0')
+    ).join(' ');
+    throw new JsonScanError(
+      `The file is not valid UTF-8: the bytes from byte offset ${offset} (${shown}) do not begin a UTF-8 character`,
+      'invalid_utf8',
+      [],
+      offset
+    );
+  }
 }

@@ -4,8 +4,8 @@
  * Certificate verification with full validation flow.
  *
  * Performs:
- * 1. Load the certificate file and read it as strict JSON (no repeated member names, no number
- *    too large to read; see certificate-json.ts)
+ * 1. Load the certificate file and read it as strict UTF-8 and strict JSON (no bytes that are
+ *    not UTF-8, no repeated member names, no number too large to read; see certificate-json.ts)
  * 2. Validate schema structure, including every value the root joins (see schema.ts)
  * 3. Reconstruct and verify root hash
  * 3a. Recompute findingsDataHash from findingsCore and compare to stored value
@@ -50,6 +50,7 @@ import {
   type AnalysisCertificateV3,
 } from '../lib/schema.js';
 import { parseCertificateJson } from '../lib/certificate-json.js';
+import { decodeUtf8Strict } from '../lib/strict-json.js';
 import { signatureEncodingProblem, verifySignature } from '../lib/crypto.js';
 import { computeFindingsDataHash, computeCoreHash } from '../lib/hash.js';
 import { computeCandidateLedgerHash } from '../lib/candidate-ledger.js';
@@ -267,9 +268,9 @@ export async function verifyCommand(
 ): Promise<void> {
   try {
     // 1. Load certificate
-    let certContent: string;
+    let certBytes: Buffer;
     try {
-      certContent = await readFile(options.cert, 'utf-8');
+      certBytes = await readFile(options.cert);
     } catch (error) {
       exitWithError(
         `Failed to read certificate file: ${options.cert}`,
@@ -279,9 +280,10 @@ export async function verifyCommand(
       );
     }
 
+    // Strict UTF-8 first: bytes that are not UTF-8 fail here, never read as U+FFFD.
     let certificate: AnyAnalysisCertificate;
     try {
-      certificate = parseCertificateJson(certContent) as AnyAnalysisCertificate;
+      certificate = parseCertificateJson(decodeUtf8Strict(certBytes)) as AnyAnalysisCertificate;
     } catch (error) {
       exitWithError('Failed to parse certificate JSON', error, 2, globalOpts.json);
     }

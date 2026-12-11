@@ -23,6 +23,7 @@ import { readFile } from 'fs/promises';
 import chalk from 'chalk';
 import { validateCertificateStructure, type AnyAnalysisCertificate } from '../lib/schema.js';
 import { parseCertificateJson } from '../lib/certificate-json.js';
+import { decodeUtf8Strict } from '../lib/strict-json.js';
 import { diffCertificates, DriftType, type FindingCounts } from '../lib/diff.js';
 import { clean, exitWithError, setExitCode, toJson, type GlobalOptions } from '../lib/output.js';
 
@@ -33,23 +34,24 @@ export interface DiffOptions {
 }
 
 /**
- * Load a certificate file and check its structure (read as strict JSON, like verify).
+ * Load a certificate file and check its structure (read as strict UTF-8 and strict JSON, like
+ * verify).
  */
 async function loadCertificate(
   path: string,
   label: string,
   json: boolean
 ): Promise<AnyAnalysisCertificate> {
-  let content: string;
+  let bytes: Buffer;
   try {
-    content = await readFile(path, 'utf-8');
+    bytes = await readFile(path);
   } catch (error) {
     exitWithError(`Failed to read ${label} certificate: ${path}`, error, 1, json);
   }
 
   let certificate: AnyAnalysisCertificate;
   try {
-    certificate = parseCertificateJson(content) as AnyAnalysisCertificate;
+    certificate = parseCertificateJson(decodeUtf8Strict(bytes)) as AnyAnalysisCertificate;
   } catch (error) {
     exitWithError(`Failed to parse ${label} certificate JSON`, error, 2, json);
   }

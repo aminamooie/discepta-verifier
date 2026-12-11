@@ -98,7 +98,19 @@ describe('reading files', () => {
 
   it('states that a certificate or manifest file may start with one byte-order mark', () => {
     expect(flat(DOCS)).toContain('One leading byte-order mark is allowed and ignored, as RFC 8259 permits.');
-    expect(flat(DOCS)).toContain('read as strict JSON like a certificate, with one leading byte-order mark allowed');
+    expect(flat(DOCS)).toContain(
+      'read as strict UTF-8 and strict JSON like a certificate, with one leading byte-order mark allowed'
+    );
+  });
+
+  it('states that a certificate or manifest must be UTF-8, while the original document keeps the issuer decoding', () => {
+    expect(flat(DOCS)).toContain(
+      'The file must be UTF-8: a byte sequence that is not UTF-8 fails, and the message gives its byte offset. ' +
+        'Nothing is read as U+FFFD'
+    );
+    expect(flat(DOCS)).toContain('is decoded as the issuer decodes it, which does replace such bytes');
+    expect(flat(section(README, '## Exit codes'))).toContain('for example bytes that are not UTF-8,');
+    expect(flat(section(README, '## Exit codes'))).toContain('including bytes that are not UTF-8,');
   });
 });
 

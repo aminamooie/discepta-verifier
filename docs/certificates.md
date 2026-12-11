@@ -36,13 +36,18 @@ its issuer claims: `review_record` or `pipeline_reproducible` (see
 
 `verify` runs these steps in order and stops at the first failure:
 
-1. Read the file as strict JSON (exit 2). One leading byte-order mark is
-   allowed and ignored, as RFC 8259 permits. A member name given twice in one
-   object (compared after decoding escapes, so `"title"` and its escaped
-   spellings are the same name), a number too large to represent (such as
-   `1e400`), and, inside `findingsCore` and `candidateLedger`, an integer
-   beyond 2^53 - 1 whose digits would read back as a different number, all
-   fail.
+1. Read the file as strict JSON (exit 2). The file must be UTF-8: a byte
+   sequence that is not UTF-8 fails, and the message gives its byte offset.
+   Nothing is read as U+FFFD, so a byte such as `FF` cannot stand in for a
+   signed U+FFFD. (The original document for `--check-coherence` is decoded
+   as the issuer decodes it, which does replace such bytes; see
+   [Review-record coherence](#review-record-coherence-verify---check-coherence-doc).)
+   One leading byte-order mark is allowed and ignored, as RFC 8259 permits.
+   A member name given twice in one object (compared after decoding escapes,
+   so `"title"` and its escaped spellings are the same name), a number too
+   large to represent (such as `1e400`), and, inside `findingsCore` and
+   `candidateLedger`, an integer beyond 2^53 - 1 whose digits would read back
+   as a different number, all fail.
 2. Check the structure (exit 2): required fields, hash formats (`sha256:` and
    64 lowercase hex digits), finding IDs (`C-001`, `A-001`, `X-001`,
    `Q-001`), the v2 source lineage, for v3 the claim level, the lineage
@@ -452,8 +457,8 @@ For anyone writing a second implementation.
   section 4) of its 64 bytes, with S below the group order (RFC 8032, section
   5.1.7).
 - Key manifest: `{ "manifestVersion": "keys.v1", "publishedAt": ..., "keys": [...] }`,
-  read as strict JSON like a certificate, with one leading byte-order mark
-  allowed. Each key has `keyId` (a non-empty string, not repeated in the
+  read as strict UTF-8 and strict JSON like a certificate, with one leading
+  byte-order mark allowed. Each key has `keyId` (a non-empty string, not repeated in the
   manifest), `algo` (`eddsa_ed25519`), `publicKeyBase64` (standard padded
   base64 of the 32 raw bytes, not repeated in the manifest: a canonical
   encoding of a point that is not of small order, as under

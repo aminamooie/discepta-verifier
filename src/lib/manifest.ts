@@ -21,7 +21,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { decodeCanonicalBase64, publicKeyProblem } from './crypto.js';
 import { sha256Hex } from './hash.js';
-import { parseStrictJson } from './strict-json.js';
+import { decodeUtf8Strict, parseStrictJson } from './strict-json.js';
 import { parseTimestamp } from './time.js';
 
 // ============================================================================
@@ -296,10 +296,25 @@ export function loadManifest(source: string): KeyManifest {
 }
 
 /**
+ * A manifest file's bytes as text, decoded as strict UTF-8 (see strict-json.ts): bytes that
+ * are not UTF-8 throw ManifestSchemaError, with their byte offset, and are never read as
+ * U+FFFD. Every manifest, from a file, the cache or a URL, is read through here.
+ */
+export function decodeManifestBytes(bytes: Uint8Array): string {
+  try {
+    return decodeUtf8Strict(bytes);
+  } catch (error) {
+    throw new ManifestSchemaError(
+      `Failed to parse manifest JSON: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
+/**
  * Load manifest from a local file.
  */
 export async function loadManifestFromFile(path: string): Promise<KeyManifest> {
-  const content = await readFile(path, 'utf-8');
+  const content = decodeManifestBytes(await readFile(path));
   return loadManifest(content);
 }
 
@@ -362,7 +377,8 @@ export async function loadManifestFromUrl(raw: string): Promise<KeyManifest> {
   if (!response.ok) {
     throw new Error(`Failed to fetch manifest: ${response.status} ${response.statusText}`);
   }
-  const content = await response.text();
+  // The bytes, not response.text(), which would replace bytes that are not UTF-8.
+  const content = decodeManifestBytes(new Uint8Array(await response.arrayBuffer()));
   return loadManifest(content);
 }
 
@@ -393,13 +409,14 @@ export async function loadManifestFromCache(
   env: NodeJS.ProcessEnv = process.env
 ): Promise<{ manifest: KeyManifest; path: string; pulledFrom?: PulledFrom } | null> {
   const path = cachedManifestPath(env);
-  let content: string;
+  let bytes: Buffer;
   try {
-    content = await readFile(path, 'utf-8');
+    bytes = await readFile(path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
+  const content = decodeManifestBytes(bytes);
   const manifest = loadManifest(content);
   const pulledFrom = await readPulledFrom(userCacheDir(env), content);
   return { manifest, path, ...(pulledFrom ? { pulledFrom } : {}) };
