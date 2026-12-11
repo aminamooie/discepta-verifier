@@ -54,7 +54,17 @@ import {
   type KeysPullOptions,
 } from './commands/keys.js';
 import { reproduceCommand, type ReproduceOptions } from './commands/reproduce.js';
-import type { GlobalOptions } from './lib/output.js';
+import {
+  allowClosedPipes,
+  CommandExit,
+  exitWhenWritten,
+  finishedCode,
+  printFailure,
+  type ExitCode,
+  type GlobalOptions,
+} from './lib/output.js';
+
+allowClosedPipes();
 
 // dist/index.js → ../package.json, which npm always ships with the package.
 const { version } = JSON.parse(
@@ -201,4 +211,28 @@ program
 // Parse and Execute
 // ============================================================================
 
-program.parse();
+/** Whether this run asked for JSON output, read even when parsing stopped early. */
+function jsonRequested(): boolean {
+  return (program.opts() as GlobalOptions).json === true || process.argv.slice(2).includes('--json');
+}
+
+/**
+ * The code to exit with after an error stopped the run, reporting the error first unless a
+ * command has already reported it (CommandExit).
+ */
+function stopCode(error: unknown): ExitCode {
+  if (error instanceof CommandExit) return error.code;
+  printFailure(jsonRequested(), 'Unexpected error', error, 1);
+  return 1;
+}
+
+let code: ExitCode;
+try {
+  await program.parseAsync();
+  code = finishedCode();
+} catch (error) {
+  code = stopCode(error);
+}
+// Every run, pass or failure, ends here, and only once its output is written: exiting while
+// output is still queued for a pipe would cut it short.
+await exitWhenWritten(code);

@@ -88,12 +88,24 @@ export interface GlobalOptions {
 }
 
 /**
- * Every exit code the CLI uses. The README's table lists exactly these. Every exit in this
- * program goes through exitWithError, exitWith or setExitCode below, which take no other
- * code; Commander itself exits only with 0 (--help, --version) or 1 (a usage error).
+ * Every exit code the CLI uses. The README's table lists exactly these. A command ends through
+ * exitWithError or setExitCode below, which take no other code, and the program then exits
+ * through exitWhenWritten, the one place it calls process.exit. Commander's own ends, 0 for
+ * --help and --version and 1 for a usage error, reach the same place (see index.ts).
  */
 export const EXIT_CODES = [0, 1, 2, 3, 4, 5, 7, 9] as const;
 export type ExitCode = (typeof EXIT_CODES)[number];
+
+/**
+ * Thrown by exitWithError, once the failure is printed, to stop the command at once. The entry
+ * point (index.ts) catches it and exits with its code when the output is written.
+ */
+export class CommandExit extends Error {
+  constructor(readonly code: ExitCode) {
+    super(`exit ${code}`);
+    this.name = 'CommandExit';
+  }
+}
 
 /**
  * Report a failure. With --json, every command prints the same shape, one object on stdout:
@@ -109,21 +121,57 @@ export function printFailure(json: boolean, message: string, details: unknown, c
   for (const line of detailLines(details)) console.error(line);
 }
 
-/** Report a failure (see printFailure) and exit with its code. */
+/**
+ * Report a failure (see printFailure) and stop the command with its code, by throwing
+ * CommandExit. A failure reported already, which a command's catch-all passes back in as
+ * `details`, is passed on as it is: reported once, with its own code.
+ */
 export function exitWithError(message: string, details: unknown, code: ExitCode, json = false): never {
+  if (details instanceof CommandExit) throw details;
   printFailure(json, message, details, code);
-  process.exit(code);
+  throw new CommandExit(code);
 }
 
-/** Exit now with `code`. */
-export function exitWith(code: ExitCode): never {
-  process.exit(code);
+/** Set the code a command that ran to its end exits with. */
+export function setExitCode(code: ExitCode): void {
+  process.exitCode = code;
+}
+
+/** The code setExitCode set, or 0. */
+export function finishedCode(): ExitCode {
+  return typeof process.exitCode === 'number' ? (process.exitCode as ExitCode) : 0;
 }
 
 /**
- * Set the code to exit with once the output is written. A pass uses this rather than
- * exitWith, so that a long listing written to a pipe is never cut short.
+ * Let a reader stop early. When whoever reads stdout or stderr closes the pipe (`| head`), what
+ * is left has nowhere to go: the write fails with EPIPE, and the run still ends with its own
+ * exit code rather than a crash. Any other write error is thrown as before.
  */
-export function setExitCode(code: ExitCode): void {
-  process.exitCode = code;
+export function allowClosedPipes(): void {
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EPIPE') throw error;
+    });
+  }
+}
+
+/** Resolves once everything written to `stream` so far has been handed to the operating system. */
+function written(stream: NodeJS.WriteStream): Promise<void> {
+  return new Promise((resolve) => {
+    if (stream.destroyed || stream.writableEnded) {
+      resolve();
+      return;
+    }
+    // Writes complete in order, so this empty one completes after every earlier one.
+    stream.write('', () => resolve());
+  });
+}
+
+/**
+ * Exit with `code` once stdout and stderr have written everything. Exiting at once would cut
+ * off output still queued for a pipe: on macOS, anything past the pipe's 64 KiB buffer.
+ */
+export async function exitWhenWritten(code: ExitCode): Promise<never> {
+  await Promise.all([written(process.stdout), written(process.stderr)]);
+  process.exit(code);
 }

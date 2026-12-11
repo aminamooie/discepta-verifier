@@ -38,7 +38,7 @@ import {
   type KeySource,
   type PublicKeyEntry,
 } from '../lib/manifest.js';
-import { clean, exitWith, exitWithError, toJson, type GlobalOptions } from '../lib/output.js';
+import { clean, exitWithError, setExitCode, toJson, type GlobalOptions } from '../lib/output.js';
 import { parseTimestamp } from '../lib/time.js';
 
 export interface KeysListOptions {
@@ -233,7 +233,8 @@ export async function keysListCommand(
       printKeys(views);
     }
 
-    exitWith(0);
+    // Set the code and return: exiting here would cut off a long listing written to a pipe.
+    setExitCode(0);
   } catch (error) {
     exitWithError('Failed to list keys', error, 1, globalOpts.json ?? false);
   }
@@ -280,7 +281,7 @@ export async function keysPullCommand(
       printKeys(views);
     }
 
-    exitWith(0);
+    setExitCode(0);
   } catch (error) {
     exitWithError('Failed to pull manifest', error, 1, json);
   }
