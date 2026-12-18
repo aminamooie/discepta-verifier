@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="380" height="278" viewBox="0 0 380 278" role="img" aria-labelledby="t d">
+<title id="t">Same certificate, two edits</title>
+<desc id="d">Only the edit to the signed finding fails.</desc>
+<rect width="380" height="278" rx="13" fill="#0e263c"/>
+<g font-family="system-ui,sans-serif" fill="#f0f5f8" font-size="18">
+<text x="20" y="36" font-weight="660" fill="#ffb896">Finding · signed · fails with exit 3</text>
+<text x="20" y="73">Revenue doubles within six months</text>
+<text x="20" y="104">→ Revenue grows modestly</text>
+<path stroke="#48657a" d="M18 134H362"/>
+<text x="20" y="173" font-weight="660" fill="#8fead1">Filename · unsigned · passes</text>
+<text x="20" y="210">document.md</text>
+<text x="20" y="242">→ board-approved-plan.md</text>
+</g></svg>

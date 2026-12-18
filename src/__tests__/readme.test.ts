@@ -3,7 +3,7 @@
  *
  * Every command block in "## Quick start" whose preceding paragraph says "Expect exit code N"
  * is run word for word through a shell from the package root, and must give that exit code and
- * the quoted message. The test also checks the README's first line, its exit-code table, and
+ * the quoted message. The test also checks the README's heading and scope, its exit-code table, and
  * the example key fingerprint it quotes.
  */
 
@@ -26,10 +26,6 @@ function sourceFiles(dir = join(ROOT, 'src')): string[] {
 }
 
 const README = readFileSync(join(ROOT, 'README.md'), 'utf-8');
-
-const FIRST_LINE =
-  "**discepta-verifier** verifies Discepta's analysis certificates (`analysis.cert` v1, v2 and v3) offline. " +
-  'It does not verify Matter journals or delivery records.';
 
 interface Block {
   paragraph: string;
@@ -88,8 +84,42 @@ function shellEnv(): NodeJS.ProcessEnv {
 }
 
 describe('README', () => {
-  it('opens with the scope: analysis.cert v1-v3, not Matter journals or delivery records', () => {
-    expect(README.split('\n')[0]).toBe(FIRST_LINE);
+  it('identifies the supported records and exclusions before the first figure', () => {
+    expect(README.startsWith('# discepta-verifier\n\n')).toBe(true);
+    const figure = README.indexOf('<picture>');
+    expect(figure).toBeGreaterThan(0);
+    const intro = README.slice(0, figure).replace(/\s+/g, ' ');
+    expect(intro).toContain('checks the signature offline with a public key you trust');
+    expect(intro).toContain('Supports Discepta analysis certificates (`analysis.cert` v1, v2 and v3).');
+    expect(intro).toContain('Matter journals and delivery records use different formats and are outside its scope.');
+  });
+
+  it('warns that a signed finding and an unsigned filename cannot establish approval', () => {
+    const intro = README.split('<picture>')[0].replace(/\s+/g, ' ');
+    expect(intro).toContain('The filename is unsigned, so the second change passes.');
+    expect(intro).toContain('Neither the filename nor the signature establishes approval.');
+  });
+
+  it('runs the ten-case comparison and checks the figure against the actual fixture edits', () => {
+    const {status,stdout} = spawnSync(process.execPath, ['scripts/compare.mjs','--json'], {cwd:ROOT, encoding:'utf8'});
+    expect(status).toBe(0);
+    const rows = JSON.parse(stdout);
+    expect(rows.map((r: {exit: number})=>r.exit)).toEqual([0,0,3,0,3,3,3,3,2,4]);
+    expect(rows[3].reason).toContain('outside the signature');
+    const figures = ['coverage.svg', 'coverage-small.svg'].map(name => {
+      expect(README).toContain('docs/' + name);
+      return readFileSync(join(ROOT, 'docs', name), 'utf8');
+    });
+    const source = (file: string)=>readFileSync(join(ROOT,'examples',file),'utf8');
+    for (const [file,value] of [
+      ['certificate.json','Revenue doubles within six months'],
+      ['tampered/findings.json','Revenue grows modestly'],
+      ['certificate.json','document.md'],
+      ['tampered/filename.json','board-approved-plan.md'],
+    ]) {
+      for (const svg of figures) expect(svg).toContain(value);
+      expect(source(file)).toContain(value);
+    }
   });
 
   it('starts the quick start with the install, then gives at least 8 offline steps', () => {
@@ -130,14 +160,18 @@ describe('README', () => {
     expect(README).toContain('There are no official Discepta keys or\nfingerprints to pin yet.');
   });
 
-  it('says how it was made and where its history starts', () => {
+  it('identifies the trust boundary of the demo and where its history starts', () => {
     const flat = README.replace(/\s+/g, ' ');
     expect(flat).toContain('Built with AI coding agents under my rules, reviewed by a second model.');
+    expect(flat).toContain('independently of the service that issued the certificate');
+    expect(flat).toContain('built command with a local manifest and disposable example keys');
     expect(flat).toContain('copied from a private monorepo at commit 5e295dc4');
   });
 
-  it('links to the public film and to existing local files', () => {
-    expect(README).toContain('[Watch The Other Side (3:55)](https://discepta.com/)');
+  it('links to the public film, explains its separate format and checks local links', () => {
+    const intro = README.split('<picture>')[0].replace(/\s+/g, ' ');
+    expect(intro).toContain('[Watch The Other Side (3:55)](https://discepta.com/)');
+    expect(intro).toContain('The signed delivery record shown in the film uses a different format');
     for (const [, target] of README.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
       if (target === 'https://discepta.com/') continue;
       expect(existsSync(join(ROOT, target)), target).toBe(true);

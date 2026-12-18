@@ -1,23 +1,186 @@
-**discepta-verifier** verifies Discepta's analysis certificates (`analysis.cert` v1, v2 and v3) offline. It does not verify Matter journals or delivery records.
+# discepta-verifier
 
-Discepta is a product that stress-tests and repairs consequential documents
-with AI agents.
+This Node.js and TypeScript command-line tool checks a Discepta analysis certificate.
+It checks the signature offline with a public key you trust and shows exactly
+which fields the signature covers. The `verify` command never uses the network.
+
+Supports Discepta analysis certificates (`analysis.cert` v1, v2 and v3).
+Matter journals and delivery records use different formats and are outside its scope.
 
 **[Watch The Other Side (3:55)](https://discepta.com/)** to follow a
 fictional deal through Discepta. The signed delivery record shown in
 the film uses a different format from the certificates checked here.
 
-A certificate is a JSON file that the issuer, the Discepta service that ran
-the analysis, signs when an analysis finishes. It holds the findings, hashes
-of the findings and of the method that produced them, and an Ed25519
-signature over a root hash: one hash over those values. This command-line
-tool checks the signature with a public key you choose, recomputes the
-findings, core and ledger hashes from the data in the file, and, for v3
-certificates of text documents, checks the certificate against the original
-document. [Terms](docs/certificates.md#terms) defines the words this README
-uses.
+**[Compare ten cases](#compare-ten-cases-offline)** · [Run the CLI](#quick-start) · [Check the hash recipes](docs/certificates.md#recipes)
 
-It needs Node.js 22 or later. `verify` never uses the network.
+The figure below shows two separate edits to the example certificate: a reworded
+finding, and the document renamed `board-approved-plan.md`. The verifier rejects
+the first. The filename is unsigned, so the second change passes. Neither the
+filename nor the signature establishes approval.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/coverage-small.svg">
+  <img src="docs/coverage.svg" alt="An edited finding fails the signed hash check. An edited filename passes because the signature excludes it.">
+</picture>
+
+## Why it exists
+
+Discepta is an AI platform for adversarial diligence on high-stakes documents;
+its agents stress-test and repair them.
+After each analysis, Discepta signs a certificate: a JSON file of findings,
+with an Ed25519 signature over hashes of the findings and the method.
+Recipients must check it without relying on Discepta, so this verifier was
+copied out of Discepta's private code to run alone.
+
+## What you can do with it
+
+- Verify a certificate offline against a key manifest (a list of public keys)
+  you choose.
+- Check a v3 certificate against its original text document.
+- Run ten example cases with `npm run demo`, or browse them in
+  [the offline walkthrough](walkthrough/index.html).
+- Write your own verifier from the [hash recipes](docs/certificates.md#recipes);
+  a separate script built the examples from them.
+
+## What's new
+
+Checking the signature alone shows only that the key holder signed the stored
+root hash. This tool also:
+
+- rebuilds that hash from the fields and recomputes the findings, core and
+  ledger hashes, so editing a finding but not its hashes fails;
+- labels every field as signed or not; a
+  [test](src/__tests__/coverage.test.ts) edits each field of v1, v2 and v3 test
+  certificates in turn and checks that exactly the edits to signed fields fail;
+- separates an intact file (checked), a match with the source document
+  (checked for v3 text documents) and a reproducible analysis (not checked).
+
+## What we found
+
+In all ten example cases (one invented memo, signed with a throwaway key), the
+built command gave the expected exit code and message
+([scripts/compare.mjs](scripts/compare.mjs), rerun by the tests). The four
+edits to signed data fail with exit 3, as does a copy re-signed with another
+key; a removed signature gives exit 2 and a revoked key exit 4.
+
+v1 and v2 sign less than v3: not the analysis ID, the issue date or any
+document field ([coverage table](docs/certificates.md#what-the-signature-covers)).
+
+A [test](src/__tests__/no-network.test.ts) runs `verify` on every example case
+with Node.js's network functions blocked and logged: none is called.
+
+## Try it
+
+Install once from a clone, with Node.js 22 or later ([versions](#development)).
+Only this step uses the network, to reach the npm registry.
+
+```sh
+npm ci
+npm run build
+```
+
+Then, offline, run the ten cases (the demo fails on any unexpected result):
+
+```sh
+npm run demo
+```
+
+```text
+Original             exit 0    Certificate verification successful
+Source matches       exit 0    Certificate verification successful
+Finding edited       exit 3    findingsDataHash mismatch
+Filename edited      exit 0    document.filename is outside the signature
+Source edited        exit 3    documentHash mismatch
+Ledger edited        exit 3    candidateLedgerHash mismatch
+Claim raised         exit 3    Root hash mismatch
+Other signer         exit 3    Signature verification failed
+Signature removed    exit 2    Certificate schema validation failed
+Key revoked          exit 4    The signing key is revoked
+```
+
+Or verify one certificate (output trimmed; `<clone>` is your clone's path):
+
+```sh
+node dist/index.js verify examples/certificate.json --manifest examples/keys.json
+```
+
+```text
+✓ Certificate verification successful
+  Schema:       analysis.cert.v3
+  Verified:     artifact integrity (the signature over the root, and the findings, core and ledger hashes recomputed from this file)
+  Not verified: pipeline reproducibility (the analysis was not rerun; see docs/certificates.md)
+
+  Keys from:   <clone>/examples/keys.json (--manifest)
+  Signing key: example-key-1 (active)
+  Key window:  from 2026-12-01T00:00:00.000Z (no expiry given)
+  Fingerprint: sha256:96c2aa25c7f16dbc54b510adb00e65dfd31ed788befbf882884ff8c34aba3c69
+  Trust rests on this fingerprint: compare it with one the issuer publishes.
+
+  Covered by the signature:
+    schemaVersion                  analysis.cert.v3
+    claimLevel                     review_record
+    issuedAt                       2026-12-10T00:00:00.000Z
+    analysisId                     example-analysis-1
+    ...
+    findingsCore                   all of it (claims 1, assumptions 1, contradictions 1, questions 1; risk score 58)
+    candidateLedger                15 fields of each of its 5 rows, as a set (row order is not covered)
+
+  Not covered by the signature (could have been changed after signing): 4 fields
+    document.documentId            example-document-1
+    document.filename              document.md
+    document.contentType           text/markdown
+    document.ingestedAt            2026-12-10T00:00:00.000Z
+```
+
+## Main limits
+
+- **No official keys yet.** A pass shows only that the holder of your
+  manifest's key signed it; Discepta has published none to compare with.
+- **A pass is not a review.** It cannot say whether a finding is right, and
+  nothing here reruns the analysis.
+- **Not tried on a certificate Discepta itself issued.** Agreement with the
+  issuer rests on fixtures copied from the issuer's private tests.
+
+## Go deeper
+
+- [What a certificate proves](docs/certificates.md): every check, what each
+  version signs, and the hash recipes; [Terms](docs/certificates.md#terms)
+  defines the words used here.
+- Below: the [quick start](#quick-start),
+  [keys and trust](#trust-where-the-keys-come-from),
+  [exit codes](#exit-codes), [all limits](#limits) and
+  [history](#how-this-was-made).
+
+## Full documentation
+
+Reference material: the ten-case demo in detail, the quick start, the trust
+model, exit codes, limits, commands and examples.
+
+### Compare ten cases offline
+
+After downloading the repository, open [the local walkthrough](walkthrough/index.html) in
+a browser. Select **Finding edited**, then **Filename edited**. Each case shows the
+changed fields, the recorded result and the command to reproduce it. The page displays
+an example. Run the CLI to verify a certificate.
+
+From a clone, run `npm ci` once with Node.js 22 or later. Then run
+
+```sh
+npm run build
+npm run demo
+```
+
+The demo runs the compiled CLI ten times. An edited finding fails with exit 3.
+A changed source document also fails with exit 3 when provided for coherence checking.
+The renamed file passes with exit 0 and the CLI lists the filename as unsigned.
+A revoked key returns 4 under the default policy. Run `npm run --silent demo -- --json`
+for the exact arguments and results. The demo itself succeeds only if every outcome
+matches its expectation. Run `node scripts/inspect.mjs --check` to compare all ten results
+with the walkthrough, or `node scripts/inspect.mjs --write` to regenerate it.
+
+The example uses a throwaway key and an invented memo. For a real check you need
+a trusted key from an independent channel. A signature cannot determine whether a
+finding is correct.
 
 ## Quick start
 
@@ -262,13 +425,21 @@ npm run build
 ```
 
 `npm test` builds `dist/` first, then runs every test, including tests that
-run the built command exactly as this README shows. Development needs Node.js
-22.12 or later, the test runner's minimum; the command itself runs on Node.js
-22.
+run the built command exactly as this README shows.
+
+The command needs Node.js 22 or later: package.json's `engines` field says
+`"node": ">=22"`. Running the tests needs a version that the test runner,
+vitest, supports. Its `engines` field, recorded in package-lock.json, says
+`^22.12.0 || ^24.0.0 || >=26.0.0`: Node.js 22.12 or a later 22 release, any
+24 release, or 26 and later, so not 23 or 25. CI runs on Node.js 22 and 24.
 
 ## How this was made
 
 Built with AI coding agents under my rules, reviewed by a second model.
+
+The verifier runs independently of the service that issued the certificate.
+The ten-case demo exercises the built command with a local manifest and disposable
+example keys. See the [coverage table](docs/certificates.md#what-the-signature-covers).
 
 History starts at extraction: the code was copied from a private monorepo at
 commit 5e295dc4 and changed from there, as the commit log shows.

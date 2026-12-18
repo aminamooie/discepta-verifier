@@ -1,7 +1,7 @@
 # What a certificate proves
 
-Discepta is a product that stress-tests and repairs consequential documents
-with AI agents. A Discepta analysis certificate is a JSON file that the issuer
+Discepta is an AI platform for adversarial diligence on high-stakes documents;
+its agents stress-test and repair them. A Discepta analysis certificate is a JSON file that the issuer
 signs when an analysis finishes. It holds the analysis findings
 (`findingsCore`: claims, assumptions, contradictions, questions and metrics),
 hashes of those findings and of the method that produced them, and an Ed25519
@@ -52,16 +52,14 @@ its issuer claims: `review_record` or `pipeline_reproducible` (see
    the limit and the path to the first value past it. The check runs while the
    file is read, before any step that walks the value recursively. The
    issuer's code at commit 5e295dc4 nests 5 levels at most. Its certificate
-   builder and generator (`src/lib/certificates/builder.ts` and
-   `generator.ts`) write the parts its certificate types define (`schema.ts`
-   there), and the deepest values are a finding's `evidence`, `claimIds` or
-   `targets` list and a ledger row's `raw_candidate_json` with its
-   `severityInputs` or its list of links, a shape set by the strict output
-   schemas the issuer gives the model
-   (`src/lib/ai/contracts/structural-findings-v1.ts`). The key manifest
-   format nests 3 levels: the manifest, `keys`, a key (`src/lib/manifest.ts`
-   in this repository). The limit is more than 12 times 5. A key manifest
-   nested too deep fails the same way, with exit 7.
+   builder and generator write the parts its certificate types define, and
+   the deepest values are a finding's `evidence`, `claimIds` or `targets`
+   list and a ledger row's `raw_candidate_json` with its `severityInputs` or
+   its list of links, a shape set by the strict output schemas the issuer
+   gives the model. The key manifest format nests 3 levels: the manifest,
+   `keys`, a key (`src/lib/manifest.ts` in this repository). The limit is
+   more than 12 times 5. A key manifest nested too deep fails the same way,
+   with exit 7.
 2. Check the structure (exit 2): required fields, hash formats (`sha256:` and
    64 lowercase hex digits), finding IDs (`C-001`, `A-001`, `X-001`,
    `Q-001`), the v2 source lineage, for v3 the claim level, the lineage
@@ -521,8 +519,8 @@ For anyone writing a second implementation.
 
 ## Terms
 
-- **Discepta**: a product that stress-tests and repairs consequential
-  documents with AI agents.
+- **Discepta**: an AI platform for adversarial diligence on high-stakes
+  documents; its agents stress-test and repair them.
 - **Matter journals and delivery records**: Discepta's records of the work
   done on a matter (one piece of client work) and of what it delivered; a
   different format, which this verifier does not check.

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 278" width="980" height="278" role="img" aria-labelledby="title desc">
+<title id="title">What happens if one field changes?</title>
+<desc id="desc">Two copies of the same signed certificate. A change to a finding fails with exit code 3. The signature does not cover the filename. A filename change passes, but proves no approval.</desc>
+<rect width="980" height="278" rx="18" fill="#0d263b"/>
+<g font-family="system-ui, sans-serif">
+<text x="32" y="44" fill="#e2eff7" font-size="23" font-weight="650">One certificate  /  two independent edits</text>
+<path d="M32 64H948M32 162H948" stroke="#375268"/>
+<g font-weight="700" font-size="18" letter-spacing="1.6" fill="#b2cada">
+<text x="32" y="104">FINDING</text>
+<text x="32" y="200">FILENAME</text>
+</g>
+<g fill="#f5f9fb" font-size="22">
+<text x="203" y="104">Revenue doubles within six months</text><text x="203" y="139" fill="#ffba9f">→ Revenue grows modestly</text>
+<text x="203" y="200">document.md</text><text x="203" y="235" fill="#8ae7d3">→ board-approved-plan.md</text>
+</g>
+<g text-anchor="middle" font-size="22" font-weight="700">
+<rect x="701" y="86" width="245" height="54" rx="9" fill="#502f34"/>
+<text x="823" y="121" fill="#ffbea3">FAIL  ·  exit 3</text>
+<rect x="701" y="181" width="245" height="54" rx="9" fill="#113f44"/>
+<text x="823" y="216" fill="#90f2d6">PASS  ·  exit 0</text>
+</g>
+<g font-size="17" fill="#acbfd0">
+<text x="32" y="134">Signed</text><text x="32" y="230">Unsigned</text>
+</g>
+</g></svg>

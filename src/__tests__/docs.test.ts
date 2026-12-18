@@ -121,9 +121,10 @@ describe('reading files', () => {
       `So does an array or object nested deeper than ${MAX_JSON_DEPTH} levels, counting the top-level object as ` +
         'level 1; the message gives the limit and the path to the first value past it. The check runs while the ' +
         "file is read, before any step that walks the value recursively. The issuer's code at commit 5e295dc4 " +
-        'nests 5 levels at most. Its certificate builder and generator (`src/lib/certificates/builder.ts` and ' +
-        '`generator.ts`) write the parts its certificate types define'
+        'nests 5 levels at most. Its certificate builder and generator write the parts its certificate types define'
     );
+    // The issuer's files are private, so the docs do not send readers to paths they cannot open.
+    expect(DOCS).not.toMatch(/src\/lib\/(certificates|ai)\//);
     expect(flat(DOCS)).toContain(
       'The key manifest format nests 3 levels: the manifest, `keys`, a key (`src/lib/manifest.ts` in this ' +
         'repository). The limit is more than 12 times 5. A key manifest nested too deep fails the same way, with exit 7.'
@@ -210,9 +211,9 @@ describe('terms', () => {
   });
 
   it('say what Discepta is in the agreed words', () => {
-    const words = 'a product that stress-tests and repairs consequential documents with AI agents';
+    const words = 'an AI platform for adversarial diligence on high-stakes documents';
     expect(flat(terms())).toContain(words);
-    expect(flat(README)).toContain(`Discepta is ${words}.`);
+    expect(flat(README)).toContain(`Discepta is ${words};`);
   });
 
   it('give the claim levels the code accepts', () => {
