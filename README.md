@@ -1,8 +1,11 @@
 **discepta-verifier** verifies Discepta's analysis certificates (`analysis.cert` v1, v2 and v3) offline. It does not verify Matter journals or delivery records.
 
 Discepta is a product that stress-tests and repairs consequential documents
-with AI agents. Matter journals and delivery records are its records of the
-work done on a matter and of what it delivered; they use other formats.
+with AI agents.
+
+**[Watch The Other Side (3:55)](https://discepta.com/)** to follow a
+fictional deal through Discepta. The signed delivery record shown in
+the film uses a different format from the certificates checked here.
 
 A certificate is a JSON file that the issuer, the Discepta service that ran
 the analysis, signs when an analysis finishes. It holds the findings, hashes

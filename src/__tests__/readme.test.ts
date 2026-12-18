@@ -136,8 +136,10 @@ describe('README', () => {
     expect(flat).toContain('copied from a private monorepo at commit 5e295dc4');
   });
 
-  it('links only to files that exist', () => {
+  it('links to the public film and to existing local files', () => {
+    expect(README).toContain('[Watch The Other Side (3:55)](https://discepta.com/)');
     for (const [, target] of README.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
+      if (target === 'https://discepta.com/') continue;
       expect(existsSync(join(ROOT, target)), target).toBe(true);
     }
     const docs = readFileSync(join(ROOT, 'docs', 'certificates.md'), 'utf-8');
