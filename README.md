@@ -1,19 +1,26 @@
 # discepta-verifier
 
-This Node.js and TypeScript command-line tool checks a Discepta analysis certificate.
-It checks the signature offline with a public key you trust and shows exactly
-which fields the signature covers. The `verify` command never uses the network.
+**Can you check an AI review without asking the company that made it?**
+
+AI now reviews contracts, investment memos and other documents that people act on.
+When such a review is passed on, its reader should be able to confirm that nobody
+changed it along the way, without having to rely on the vendor. That is why my
+product Discepta signs a certificate for each analysis, and why this small
+TypeScript tool lets anyone check one on their own computer.
+
+The tool checks the signature offline with a public key you trust and lists exactly
+which parts of the review the signature protects. The `verify` command never uses
+the network.
+
+**[Compare ten cases](#compare-ten-cases-offline)** · [Run the CLI](#quick-start) · [Check the hash recipes](docs/certificates.md#recipes) · [What it taught me](#what-it-taught-me)
 
 Supports Discepta analysis certificates (`analysis.cert` v1, v2 and v3).
 Matter journals and delivery records use different formats and are outside its scope.
+**[Watch The Other Side (3:55)](https://discepta.com/)** to follow a fictional deal
+through Discepta. The signed delivery record shown in the film uses a different
+format from the certificates checked here.
 
-**[Watch The Other Side (3:55)](https://discepta.com/)** to follow a
-fictional deal through Discepta. The signed delivery record shown in
-the film uses a different format from the certificates checked here.
-
-**[Compare ten cases](#compare-ten-cases-offline)** · [Run the CLI](#quick-start) · [Check the hash recipes](docs/certificates.md#recipes)
-
-The figure below shows two separate edits to the example certificate: a reworded
+The figure shows two separate edits to the example certificate: a reworded
 finding, and the document renamed `board-approved-plan.md`. The verifier rejects
 the first. The filename is unsigned, so the second change passes. Neither the
 filename nor the signature establishes approval.
@@ -23,51 +30,44 @@ filename nor the signature establishes approval.
   <img src="docs/coverage.svg" alt="An edited finding fails the signed hash check. An edited filename passes because the signature excludes it.">
 </picture>
 
-## Why it exists
+## How it works
 
 Discepta is an AI platform for adversarial diligence on high-stakes documents;
-its agents stress-test and repair them.
-After each analysis, Discepta signs a certificate: a JSON file of findings,
-with an Ed25519 signature over hashes of the findings and the method.
-Recipients must check it without relying on Discepta, so this verifier was
-copied out of Discepta's private code to run alone.
+its agents stress-test and repair them. After each analysis it signs a
+certificate, a JSON file that holds the findings and an Ed25519 signature over
+hashes of the findings and the method.
+
+Checking the signature alone shows only that the key holder signed a stored hash.
+This tool also rebuilds the hashes of the findings from the file itself, so it
+notices when a finding has been edited. It then tells you, field by field, what the
+signature covers and what could have been changed after signing.
 
 ## What you can do with it
 
-- Verify a certificate offline against a key manifest (a list of public keys)
-  you choose.
-- Check a v3 certificate against its original text document.
-- Run ten example cases with `npm run demo`, or browse them in
-  [the offline walkthrough](walkthrough/index.html).
-- Write your own verifier from the [hash recipes](docs/certificates.md#recipes);
-  a separate script built the examples from them.
+- **Verify a certificate** offline, against a list of public keys that you choose.
+- **Match it to its document.** A v3 certificate can be checked against the original
+  text, down to the position of each quote.
+- **See how tampering shows up.** Run ten example cases with `npm run demo`, or
+  browse them in [the offline walkthrough](walkthrough/index.html).
+- **Write your own verifier.** The [hash recipes](docs/certificates.md#recipes) are
+  documented, and a separate script built the examples from them.
 
-## What's new
+## What it taught me
 
-Checking the signature alone shows only that the key holder signed the stored
-root hash. This tool also:
+These lessons apply to any AI product that signs its output.
 
-- rebuilds that hash from the fields and recomputes the findings, core and
-  ledger hashes, so editing a finding but not its hashes fails;
-- labels every field as signed or not; a
-  [test](src/__tests__/coverage.test.ts) edits each field of v1, v2 and v3 test
-  certificates in turn and checks that exactly the edits to signed fields fail;
-- separates an intact file (checked), a match with the source document
-  (checked for v3 text documents) and a reproducible analysis (not checked).
-
-## What we found
-
-In all ten example cases (one invented memo, signed with a throwaway key), the
-built command gave the expected exit code and message
-([scripts/compare.mjs](scripts/compare.mjs), rerun by the tests). The four
-edits to signed data fail with exit 3, as does a copy re-signed with another
-key; a removed signature gives exit 2 and a revoked key exit 4.
-
-v1 and v2 sign less than v3: not the analysis ID, the issue date or any
-document field ([coverage table](docs/certificates.md#what-the-signature-covers)).
-
-A [test](src/__tests__/no-network.test.ts) runs `verify` on every example case
-with Node.js's network functions blocked and logged: none is called.
+1. **Say what the signature does not cover.** A valid signature is easy to
+   over-read. A renamed file still passes, because its name was never signed, so
+   the tool lists every field of that kind.
+2. **Unaltered does not mean right.** A pass shows that the signed parts have not
+   changed. It says nothing about whether the findings are correct.
+3. **Sign the context as well as the findings.** Versions 1 and 2 left the date and
+   the document's details unsigned. Version 3 signs the date and the document's
+   hashes ([coverage table](docs/certificates.md#what-the-signature-covers)).
+4. **Test every field.** A [test](src/__tests__/coverage.test.ts) edits each field of
+   the test certificates in turn and checks that exactly the edits to signed fields
+   fail. [Another](src/__tests__/no-network.test.ts) confirms that `verify` never
+   calls the network.
 
 ## Try it
 
