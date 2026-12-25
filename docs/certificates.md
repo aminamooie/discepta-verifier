@@ -1,12 +1,23 @@
 # What a certificate proves
 
-Discepta is an AI platform for adversarial diligence on high-stakes documents;
-its agents stress-test and repair them. A Discepta analysis certificate is a JSON file that the issuer
-signs when an analysis finishes. It holds the analysis findings
-(`findingsCore`: claims, assumptions, contradictions, questions and metrics),
-hashes of those findings and of the method that produced them, and an Ed25519
-signature over a root hash built from those values. [Terms](#terms) defines
-the words this page uses.
+This page is the exact reference for Discepta's certificates: what each check does, which fields are signed, and how
+every hash is computed. Read it if you want to know precisely what a pass means, or if you want to write your own
+checker. For everyday use, [Using the tool](using-the-tool.md) is enough.
+
+**The idea.** So that a review can be checked later, Discepta writes its findings into a JSON file, the certificate. It
+computes a short fingerprint of the findings, called a hash, and combines it with other values into one root hash. It
+signs that root hash with its private key. Anybody who has the file can compute the hashes again, and confirm with the
+public key that nothing signed has changed since.
+
+[What the signature covers](#what-the-signature-covers) · [Keys](#where-the-keys-come-from) ·
+[Comparing with the document](#review-record-coherence-verify---check-coherence-doc) · [Hash recipes](#recipes) ·
+[Terms](#terms)
+
+## What is in a certificate
+
+A certificate holds the findings of an analysis (`findingsCore`: claims, assumptions, contradictions, questions and
+metrics), hashes of those findings and of the method that produced them, and an Ed25519 signature over the root hash.
+[Terms](#terms) defines the words this page uses.
 
 This verifier checks three formats:
 
@@ -243,7 +254,9 @@ reports the block with the signing key rather than as certificate content.
 ### How the output labels fields
 
 The first line of a pass says what kind of pass it is. "Certificate
-verification successful" is kept for an unqualified pass. A revoked key
+verification successful" is kept for an unqualified pass, and the same line
+says how many fields the signature does not cover: "4 fields are not signed and
+could have been changed". A revoked key
 accepted by `--allow-revoked` gives "Signature and hashes check out, but the
 signing key is revoked", and a v1 or v2 certificate gives "Signature and hashes
 check out, but analysis.cert.vN does not sign analysisId, issuedAt or any
@@ -290,8 +303,10 @@ and `\u{...}` with the code point in hex above that. Among them are the
 terminal escape character, bidirectional controls such as U+202E and U+2066,
 the Arabic letter mark U+061C, the soft hyphen U+00AD, the byte-order mark
 U+FEFF, the interlinear annotation characters U+FFF9 to U+FFFB and the tag
-characters U+E0001 and U+E0020 to U+E007F. So a crafted file cannot recolour,
-move, reorder or hide what a terminal shows. `--json` output writes the same
+characters U+E0001 and U+E0020 to U+E007F. So a crafted file cannot send control codes to a terminal or change the
+direction of its text. Visible letters and spaces are left alone, so a long
+value can still wrap onto the next line and look like a line of the answer. A
+program should read `--json`, not this output. `--json` writes the same
 characters as JSON escapes (two for a character above U+FFFF), so a JSON
 parser still returns the exact values. The categories are those of the
 Unicode tables in the running Node.js.

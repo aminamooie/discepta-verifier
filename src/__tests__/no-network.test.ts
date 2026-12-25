@@ -1,5 +1,5 @@
 /**
- * `verify` never uses the network, as the README, docs/certificates.md and `--help` say.
+ * `verify` never uses the network, as the README, the pages in docs/ and `--help` say.
  *
  * Every run here preloads helpers/no-network.mjs (`node --import`), which makes each Node.js
  * function that can reach the network fail, after writing the function's name to a log. `verify`

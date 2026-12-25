@@ -1,449 +1,211 @@
 # discepta-verifier
 
-**Can you check an AI review without asking the company that made it?**
+**Can you tell whether an AI review was changed, without asking the company that made it?**
 
-AI now reviews contracts, investment memos and other documents that people act on.
-When such a review is passed on, its reader should be able to confirm that nobody
-changed it along the way, without having to rely on the vendor. That is why my
-product Discepta signs a certificate for each analysis, and why this small
-TypeScript tool lets anyone check one on their own computer.
+AI now reviews contracts, investment memos and other documents that people act on, and those reviews get passed on. The
+last reader should be able to see whether one was changed along the way, without having to trust whoever passed it on.
 
-The tool checks the signature offline with a public key you trust and lists exactly
-which parts of the review the signature protects. The `verify` command never uses
-the network.
+[Discepta](https://discepta.com/) is my product, an AI platform for adversarial diligence on high-stakes documents. It
+looks for the weak points in a contract or a memo before the other side does. It can sign a review of a text document as
+a certificate, which is one JSON file with the findings and a signature. With the small command-line tool in this
+repository, anyone can check offline that a signed AI review hasn't been changed. You choose the public keys that you
+trust, and the `verify` command never uses the network.
 
-**[Compare ten cases](#compare-ten-cases-offline)** · [Run the CLI](#quick-start) · [Check the hash recipes](docs/certificates.md#recipes) · [What it taught me](#what-it-taught-me)
+For now, discepta.com offers neither certificates nor public keys, so you can try the tool on the signed example here.
+If you build an AI product yourself, you can use the other half of this repository today: a
+[starter](starter/README.md) that signs what your AI wrote, in a small format of its own.
 
-Supports Discepta analysis certificates (`analysis.cert` v1, v2 and v3).
-Matter journals and delivery records use different formats and are outside its scope.
-**[Watch The Other Side (3:55)](https://discepta.com/)** to follow a fictional deal
-through Discepta. The signed delivery record shown in the film uses a different
-format from the certificates checked here.
+[Sign your own AI's output](#sign-your-own-ais-output) · [Check a certificate](#check-a-certificate) ·
+[What I learned](#what-i-learned) · [Using the tool](docs/using-the-tool.md) ·
+[What a certificate proves](docs/certificates.md)
 
-The figure shows two separate edits to the example certificate: a reworded
-finding, and the document renamed `board-approved-plan.md`. The verifier rejects
-the first. The filename is unsigned, so the second change passes. Neither the
-filename nor the signature establishes approval.
+## A signature covers only what was signed
 
+<p>
 <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/coverage-small-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/coverage-small.svg">
-  <img src="docs/coverage.svg" alt="An edited finding fails the signed hash check. An edited filename passes because the signature excludes it.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/coverage-dark.svg">
+  <img src="docs/coverage.svg" alt="Two edits to the same signed review. The signature notices one. I reworded a finding, from &quot;Revenue doubles within six months&quot; to &quot;Revenue grows modestly&quot;. Noticed: the certificate is rejected. The findings are signed. I changed the document's name, from &quot;document.md&quot; to &quot;board-approved-plan.md&quot;. Not noticed: it still passes. The tool lists the name as not signed. A valid signature says nothing about the parts that were never signed.">
 </picture>
+</p>
 
-## How it works
+This is the same certificate, changed twice. When I reworded a finding, the tool rejected it. When I changed the
+document's name inside the certificate to `board-approved-plan.md`, it still passed, because the name isn't signed.
+Nobody approved that plan.
 
-Discepta is an AI platform for adversarial diligence on high-stakes documents;
-its agents stress-test and repair them. After each analysis it signs a
-certificate, a JSON file that holds the findings and an Ed25519 signature over
-hashes of the findings and the method.
+So "valid" is only half of the answer. The tool also says which parts of the review are signed, and it lists every field
+that somebody could have changed later.
 
-Checking the signature alone shows only that the key holder signed a stored hash.
-This tool also rebuilds the hashes of the findings from the file itself, so it
-notices when a finding has been edited. It then tells you, field by field, what the
-signature covers and what could have been changed after signing.
+## What you get if you clone it
 
-## What you can do with it
+- **A starter for your own product:** one small file that signs what your AI wrote and checks it later, in Node.js or in
+  a browser. It needs no packages.
+- **A command-line tool** that checks Discepta's certificates (`analysis.cert` v1, v2 and v3) against the public keys
+  that you choose. If you also have the original text document, it checks that the certificate was made for exactly that
+  text.
+- **Ten cases to look at:** a signed review, checked alone and against its memo, and eight later changes to the review,
+  the memo or the key file. Run them in the terminal, or open [a page that works offline](walkthrough/index.html).
+- **The exact recipe for every hash,** so that you can [write your own checker](docs/certificates.md#recipes) and don't
+  have to trust mine.
 
-- **Verify a certificate** offline, against a list of public keys that you choose.
-- **Match it to its document.** A v3 certificate can be checked against the original
-  text, down to the position of each quote.
-- **See how tampering shows up.** Run ten example cases with `npm run demo`, or
-  browse them in [the offline walkthrough](walkthrough/index.html).
-- **Write your own verifier.** The [hash recipes](docs/certificates.md#recipes) are
-  documented, and a separate script built the examples from them.
+## Sign your own AI's output
 
-## What it taught me
+If your product writes reviews, reports or decisions with AI, its readers have the same question. All you need for the
+starter is Node.js 22 or later:
+
+```sh
+git clone https://github.com/aminamooie/discepta-verifier && cd discepta-verifier
+node starter/try-it.mjs
+```
+
+This signs an example, changes every part of it in turn, and says which changes a reader would notice:
+
+```text
+Would a reader notice it?
+
+  yes  issuedAt was changed
+  yes  model was changed
+  yes  findings[0].title was changed
+  yes  findings[0].severity was changed
+  yes  something was added to the review
+  yes  the document was changed
+  yes  somebody else signed it
+  NO   fileName was changed: it isn't signed
+  NO   something was added to the part that isn't signed
+  NO   an older review was put in its place: that one is genuine, too
+```
+
+Put a document and a review of your own into [`starter/try-it.mjs`](starter/try-it.mjs) and run it again. The list then
+shows your own fields. To use it for real, copy [`starter/signed-review.mjs`](starter/signed-review.mjs) into your
+product. The [starter's page](starter/README.md) has the code for making the keys, for signing on your server and for
+checking where somebody opens the review, and four things to decide first.
+
+## Check a certificate
+
+A certificate is one JSON file. This is part of the example, with notes on what its signature covers:
+
+```jsonc
+{
+  "issuedAt": "2026-12-10T00:00:00.000Z",  // signed
+  "document": {
+    "filename": "document.md",  // not signed
+    "documentHash": "sha256:c72c7a80..."  // signed: a fingerprint of the memo
+  },
+  "findingsCore": {  // signed, every word of it
+    "claims": [{
+      "title": "Revenue doubles within six months",
+      "severity": "high",
+      "evidence": ["The new shop will double monthly revenue within six months of opening."]
+    }]
+  },
+  "verification": {
+    "signature": {
+      "publicKeyId": "example-key-1",  // the key to check it with
+      "signatureB64": "9EJdncqJ..."
+    }
+  }
+}
+```
+
+Install the tool and run the ten cases. Only the installation uses the network:
+
+```sh
+npm ci
+npm run build
+npm run demo
+```
+
+```text
+One signed certificate: as it is, compared with its memo, and after eight changes.
+
+Nothing changed              passes    the signature and the fingerprints fit
+Compared with its memo       passes    this is the memo that was reviewed
+A finding reworded           rejected  these aren't the findings that were signed
+The memo renamed             passes    the name isn't signed, and the tool says so
+A word changed in the memo   rejected  this isn't the memo that was reviewed
+A rejected finding accepted  rejected  the record of rejected findings was changed
+A stronger claim             rejected  what the certificate claims is signed, too
+Signed by someone else       rejected  the trusted key didn't make this signature
+The signature removed        rejected  without a signature it isn't a certificate
+The key revoked              rejected  this key may no longer be used
+
+"Passes" means that the signed parts are unchanged. It doesn't mean that the findings are right.
+```
+
+Then check the example yourself:
+
+```sh
+node dist/index.js verify examples/certificate.json --manifest examples/keys.json
+```
+
+The first line gives the answer, and says how many fields it doesn't speak for:
+
+```text
+✓ Certificate verification successful. 4 fields are not signed and could have been changed
+```
+
+The rest names the key and lists every field, first those that the signature covers and then the four that it doesn't.
+
+[Eight commands to try, one by one](docs/using-the-tool.md#eight-commands-to-try)
+
+## What I learned
 
 These lessons apply to any AI product that signs its output.
 
-1. **Say what the signature does not cover.** A valid signature is easy to
-   over-read. A renamed file still passes, because its name was never signed, so
-   the tool lists every field of that kind.
-2. **Unaltered does not mean right.** A pass shows that the signed parts have not
-   changed. It says nothing about whether the findings are correct.
-3. **Sign the context as well as the findings.** Versions 1 and 2 left the date and
-   the document's details unsigned. Version 3 signs the date and the document's
-   hashes ([coverage table](docs/certificates.md#what-the-signature-covers)).
-4. **Test every field.** A [test](src/__tests__/coverage.test.ts) edits each field of
-   the test certificates in turn and checks that exactly the edits to signed fields
-   fail. [Another](src/__tests__/no-network.test.ts) confirms that `verify` never
-   calls the network.
+1. **It's easy to read too much into a valid signature.** It speaks only for what was signed. So the tool counts the
+   unsigned fields in the first line of its answer, and lists every one of them.
+2. **"Unchanged" doesn't mean right, or up to date.** The tool can't say whether the findings are good, or whether there
+   is a newer review of the same document. An old one is genuine, too.
+3. **Checking the signature isn't enough.** It's made over hashes, which are short fingerprints of the findings, and not
+   over the findings themselves. So the tool also computes those hashes again. Otherwise somebody could reword a
+   finding, leave the hashes alone, and the signature would still be valid.
+4. **My first two versions signed too little.** They left the date and the document's details unsigned. Version 3 signs
+   the date and the document's fingerprints. ([What each version signs](docs/certificates.md#what-the-signature-covers))
+5. **The key must not come from the sender.** Anyone can make a key and sign with it. So the tool never uses a key file
+   just because it lies next to the certificate. You say which keys you trust.
+6. **Every field needs its own test.** [One test](src/__tests__/coverage.test.ts) changes each field of the test
+   certificates in turn, apart from the signature itself, and checks that exactly the changes to signed fields are
+   noticed. [Another](src/__tests__/no-network.test.ts) makes sure that `verify` never calls the network.
 
-## Try it
+## What is in this repository
 
-Install once from a clone, with Node.js 22 or later ([versions](#development)).
-Only this step uses the network, to reach the npm registry.
-
-```sh
-npm ci
-npm run build
-```
-
-Then, offline, run the ten cases (the demo fails on any unexpected result):
-
-```sh
-npm run demo
-```
-
-```text
-Original             exit 0    Certificate verification successful
-Source matches       exit 0    Certificate verification successful
-Finding edited       exit 3    findingsDataHash mismatch
-Filename edited      exit 0    document.filename is outside the signature
-Source edited        exit 3    documentHash mismatch
-Ledger edited        exit 3    candidateLedgerHash mismatch
-Claim raised         exit 3    Root hash mismatch
-Other signer         exit 3    Signature verification failed
-Signature removed    exit 2    Certificate schema validation failed
-Key revoked          exit 4    The signing key is revoked
-```
-
-Or verify one certificate (output trimmed; `<clone>` is your clone's path):
-
-```sh
-node dist/index.js verify examples/certificate.json --manifest examples/keys.json
-```
-
-```text
-✓ Certificate verification successful
-  Schema:       analysis.cert.v3
-  Verified:     artifact integrity (the signature over the root, and the findings, core and ledger hashes recomputed from this file)
-  Not verified: pipeline reproducibility (the analysis was not rerun; see docs/certificates.md)
-
-  Keys from:   <clone>/examples/keys.json (--manifest)
-  Signing key: example-key-1 (active)
-  Key window:  from 2026-12-01T00:00:00.000Z (no expiry given)
-  Fingerprint: sha256:96c2aa25c7f16dbc54b510adb00e65dfd31ed788befbf882884ff8c34aba3c69
-  Trust rests on this fingerprint: compare it with one the issuer publishes.
-
-  Covered by the signature:
-    schemaVersion                  analysis.cert.v3
-    claimLevel                     review_record
-    issuedAt                       2026-12-10T00:00:00.000Z
-    analysisId                     example-analysis-1
-    ...
-    findingsCore                   all of it (claims 1, assumptions 1, contradictions 1, questions 1; risk score 58)
-    candidateLedger                15 fields of each of its 5 rows, as a set (row order is not covered)
-
-  Not covered by the signature (could have been changed after signing): 4 fields
-    document.documentId            example-document-1
-    document.filename              document.md
-    document.contentType           text/markdown
-    document.ingestedAt            2026-12-10T00:00:00.000Z
-```
-
-## Main limits
-
-- **No official keys yet.** A pass shows only that the holder of your
-  manifest's key signed it; Discepta has published none to compare with.
-- **A pass is not a review.** It cannot say whether a finding is right, and
-  nothing here reruns the analysis.
-- **Not tried on a certificate Discepta itself issued.** Agreement with the
-  issuer rests on fixtures copied from the issuer's private tests.
-
-## Go deeper
-
-- [What a certificate proves](docs/certificates.md): every check, what each
-  version signs, and the hash recipes; [Terms](docs/certificates.md#terms)
-  defines the words used here.
-- Below: the [quick start](#quick-start),
-  [keys and trust](#trust-where-the-keys-come-from),
-  [exit codes](#exit-codes), [all limits](#limits) and
-  [history](#how-this-was-made).
-
-## Full documentation
-
-Reference material: the ten-case demo in detail, the quick start, the trust
-model, exit codes, limits, commands and examples.
-
-### Compare ten cases offline
-
-After downloading the repository, open [the local walkthrough](walkthrough/index.html) in
-a browser. Select **Finding edited**, then **Filename edited**. Each case shows the
-changed fields, the recorded result and the command to reproduce it. The page displays
-an example. Run the CLI to verify a certificate.
-
-From a clone, run `npm ci` once with Node.js 22 or later. Then run
-
-```sh
-npm run build
-npm run demo
-```
-
-The demo runs the compiled CLI ten times. An edited finding fails with exit 3.
-A changed source document also fails with exit 3 when provided for coherence checking.
-The renamed file passes with exit 0 and the CLI lists the filename as unsigned.
-A revoked key returns 4 under the default policy. Run `npm run --silent demo -- --json`
-for the exact arguments and results. The demo itself succeeds only if every outcome
-matches its expectation. Run `node scripts/inspect.mjs --check` to compare all ten results
-with the walkthrough, or `node scripts/inspect.mjs --write` to regenerate it.
-
-The example uses a throwaway key and an invented memo. For a real check you need
-a trusted key from an independent channel. A signature cannot determine whether a
-finding is correct.
-
-## Quick start
-
-Install once, from a clone of this repository. This step needs the npm
-registry:
-
-```sh
-npm ci
-npm run build
-```
-
-Everything below runs offline, from the repository folder. `examples/` holds an
-invented memo, a certificate for it signed with a throwaway key, that key's
-manifest, and tampered copies (see [Examples](#examples)).
-
-The example certificate verifies. The output names the manifest the key came
-from and the signing key's fingerprint, and lists each field of the
-certificate, apart from the signature block, as covered or not covered by the
-signature. Expect exit code 0, with "Certificate verification successful".
-
-```sh
-node dist/index.js verify examples/certificate.json --manifest examples/keys.json
-```
-
-It was issued for exactly this document, and each anchored quote sits where
-the certificate says. Expect exit code 0, with "Certificate verification successful".
-
-```sh
-node dist/index.js verify examples/certificate.json --manifest examples/keys.json --check-coherence examples/document.md
-```
-
-A finding edited after signing. Expect exit code 3, with "findingsDataHash mismatch".
-
-```sh
-node dist/index.js verify examples/tampered/findings.json --manifest examples/keys.json
-```
-
-A copy whose hashes were all recomputed and re-signed with another key. Expect exit code 3, with "Signature verification failed".
-
-```sh
-node dist/index.js verify examples/tampered/re-signed.json --manifest examples/keys.json
-```
-
-The same certificate against a copy of the document with one word changed.
-Expect exit code 3, with "documentHash mismatch".
-
-```sh
-node dist/index.js verify examples/certificate.json --manifest examples/keys.json --check-coherence examples/tampered/document.md
-```
-
-The same certificate against a manifest in which its key is revoked. Expect exit code 4, with "The signing key is revoked".
-
-```sh
-node dist/index.js verify examples/certificate.json --manifest examples/tampered/keys-revoked.json
-```
-
-A filename edited after signing still verifies, because the signature does
-not cover it; the output lists it under "Not covered by the signature". Expect exit code 0, with "board-approved-plan.md".
-
-```sh
-node dist/index.js verify examples/tampered/filename.json --manifest examples/keys.json
-```
-
-The keys in a manifest, each with its fingerprint. Expect exit code 0, with "sha256:96c2aa25c7f16dbc54b510adb00e65dfd31ed788befbf882884ff8c34aba3c69".
-
-```sh
-node dist/index.js keys list --manifest examples/keys.json
-```
-
-Add `--json` to any command for machine-readable output.
-
-Every value read from a certificate or a key manifest is printed with each
-character in the Unicode categories Cc (controls), Cf (format characters), Zl
-(line separator) and Zp (paragraph separator) shown as a visible escape, so a
-crafted file cannot recolour, reorder or hide what the terminal shows.
-`--json` writes those characters as JSON escapes, which parse back to the
-exact values.
-
-## Trust: where the keys come from
-
-`verify` checks the signature with the key manifest entry whose `keyId` the
-certificate names, so the manifest, a JSON list of public keys, is the trust
-anchor.
-
-- `verify --manifest <file>` uses that file. Without `--manifest`, `verify`
-  uses the per-user cache that only `keys pull --url <url>` writes:
-  `$XDG_CACHE_HOME/discepta-verifier/manifest.json`, or
-  `~/.cache/discepta-verifier/manifest.json`.
-- It never reads keys from the current directory, so a folder that ships its
-  own manifest next to a forged certificate cannot make the forgery verify.
-- A manifest that lists one `keyId` twice, or one public key under two
-  `keyId`s, is refused (exit 7). So is a manifest holding a key under which a
-  signature needs no private key: the identity point or another point of
-  small order, or an encoding that is not canonical.
-- `keys pull` has no default URL. It fetches over https only (plain http only
-  for localhost), refuses redirects, caches nothing invalid, and records the
-  URL it fetched from. `verify` and `keys list` print that URL with the cache
-  path.
-- A URL is fetched as given, but recorded and printed only as its origin and
-  path, never its query or fragment, so a token there is never written down.
-  A URL with a username or password in it is refused (exit 2): a key manifest
-  is public.
-- Every run that finds the signing key in the manifest prints where the keys
-  came from and the key's fingerprint, the SHA-256 of its 32 raw bytes, even
-  when a later check fails and under `--quiet`.
-
-Trust rests on comparing that fingerprint with one the issuer publishes
-through a channel you trust. **There are no official Discepta keys or
-fingerprints to pin yet.** Until there are, a pass proves only that the holder
-of the key in your manifest signed the certificate. The key in
-`examples/keys.json`, fingerprint
-`sha256:96c2aa25c7f16dbc54b510adb00e65dfd31ed788befbf882884ff8c34aba3c69`,
-is a throwaway made for the examples: trust it for nothing else.
-
-## What a pass means
-
-| Claim level | The question | Checked by |
-| --- | --- | --- |
-| Artifact integrity | Are the signed parts of this certificate unaltered since the key holder signed them, with findings (and, in v3, a candidate ledger) that hash to the signed values? | `verify`, for v1, v2 and v3 |
-| Review-record coherence | Was this v3 certificate issued for this exact document, and does each anchored quote sit where it says? | `verify --check-coherence <doc>`, for v3 certificates of text documents |
-| Pipeline reproducibility | Would rerunning the issuer's analysis give the same findings? | Not checked: `reproduce` always exits 2 |
-
-None of them says the findings are right. [docs/certificates.md](docs/certificates.md)
-explains each level, what each step checks, which fields each version signs,
-and the hash recipes.
-
-`verify` also fails a certificate whose signing key is revoked, or whose
-`issuedAt` falls outside the key's validity window (exit 4). `--allow-revoked`
-accepts a revoked key for a historical check of a certificate issued before
-the revocation, and reports the key as revoked instead of a plain pass. It
-cannot tell a genuine old certificate from one signed after the revocation
-with a stolen key and a backdated `issuedAt`, because `issuedAt` is the
-signer's word.
-
-## Exit codes
-
-| Code | Meaning |
+| Path | What it holds |
 | --- | --- |
-| 0 | Success (for `diff`: no structural drift) |
-| 1 | Usage or other error, including `--check-coherence` on a v1 or v2 certificate or a PDF or DOCX source, and a `keys` URL that is not https (or http for localhost) |
-| 2 | The certificate is not strict JSON or its structure is invalid: for example bytes that are not UTF-8, a member name given twice, a number out of range, an array or object nested deeper than 64 levels, a root value that could be read two ways, a required value that is missing, `null` or `""`, two ledger rows with the same step and ordinal, or a key named `__proto__` in the hashed data, which the issuer's hash skips. Also a `keys` URL with a username or password in it, and `reproduce`, always |
-| 3 | A signature, hash or coherence check failed, including a signature not in its canonical form |
-| 4 | The signing key was not valid at `issuedAt`: revoked, or outside its validity window |
-| 5 | `diff`: structural drift (the stored core hash or document hash differs) |
-| 7 | The key manifest cannot be read or is invalid, including bytes that are not UTF-8, an array or object nested deeper than 64 levels, a `keyId` or public key listed twice, or a public key of small order or not in canonical form |
-| 9 | No key manifest (no `--manifest` and nothing cached, for `verify` and `keys list`), a fetch refused by `--no-network`, or a network error in `keys pull` or `keys list --url` |
+| [`starter/`](starter/README.md) | The module for your own product, a script that tries it, and a page on how to use it |
+| [`docs/using-the-tool.md`](docs/using-the-tool.md) | Every command, where the keys come from, the exit codes and the limits |
+| [`docs/certificates.md`](docs/certificates.md) | Every check, what each version signs, the hash recipes and the [terms](docs/certificates.md#terms) |
+| [`examples/`](examples/README.md) | An invented memo, its signed certificate, its key, and eight changed copies |
+| [`walkthrough/index.html`](walkthrough/index.html) | The ten cases on one page. Open it from your copy in a browser. |
+| [`src/`](src/) | The tool, and its tests in `src/__tests__/` |
+| [`scripts/`](scripts/) | The ten-case demo, and what draws the page and the figure |
 
 ## Limits
 
-- **v1 and v2 sign less.** Their signature covers the schema version, the core
-  hash (and through it the findings) and the method versions; v2 adds the
-  source lineage. Their `analysisId`, `issuedAt` and every `document` field
-  could have been changed after signing; the first line of the output says
-  so, and the output lists them under "Not covered by the signature". v3
-  signs those too, except the document's ID, filename, content type and
-  ingestion time. See the
-  [table](docs/certificates.md#what-the-signature-covers).
-- **Some v3 values are checked only as signed values.**
-  `hashes.candidateLedgerFileHash`, `hashes.candidateLedgerByteSize`,
-  `hashes.reproducibilityProfileHash` and `hashes.reviewerAttestationHash`
-  describe files that are not in the certificate: `verify` confirms the
-  issuer signed them and compares them with nothing. The same holds for
-  `lineage.promptSetHash`, a hash of prompts that are not published, and,
-  without `--check-coherence`, for the document hashes.
-- **Document checks are for text only.** `--check-coherence` needs a v3
-  certificate whose source was read as plain UTF-8 text
-  (`text-passthrough-v1`). PDF and DOCX sources need the issuer's text
-  extractor, which is not included.
-- **Coherence covers ledger rows, not findings.** It checks each anchored
-  quote in the candidate ledger against the document. It does not check that
-  each finding matches a ledger row, or that the `evidence` text inside a
-  finding appears in the document.
-- **`issuedAt` is the issuer's word.** The key-validity check compares it with
-  the key's dates; in v1 and v2 the signature does not cover it, and a
-  historical check cannot catch a backdated certificate signed with a stolen
-  key.
-- **`diff` does not verify.** It compares two certificates without checking
-  signatures or hashes, so run `verify` on both first.
-- **No rerun.** Nothing here reruns the issuer's analysis or judges its
-  findings; a signed `pipeline_reproducible` claim is reported as the
-  issuer's claim, unchecked.
-- **Analysis certificates only.** Matter journals, delivery records and other
-  Discepta records are out of scope.
+- **There are no official Discepta keys or fingerprints to pin yet.** Until there are, a pass shows only that whoever
+  holds the key in your key file signed the certificate. The key in `examples/keys.json` is a throwaway, so trust it for
+  nothing else (fingerprint `sha256:96c2aa25c7f16dbc54b510adb00e65dfd31ed788befbf882884ff8c34aba3c69`).
+- **I haven't tried it on a certificate that Discepta itself issued.** That both sides compute the same hashes rests on
+  test cases copied from Discepta's private code.
+- **Versions 1 and 2 sign less.** Their date and the document's details could have been changed after signing. The first
+  line of the answer says so.
+- **Only plain text can be compared with its certificate.** A PDF or a Word file needs Discepta's own text extractor,
+  which isn't included. So far Discepta's code signs only reviews of plain text and Markdown.
+- **The date is the signer's word.** Somebody with a stolen key can sign with an old date.
+- **Nothing here runs the analysis again,** or judges whether it was any good.
+- **It isn't on npm yet.** You run it from a clone.
 
-## Commands
+[Each limit in detail](docs/using-the-tool.md#limits-in-detail)
 
-Run them as `node dist/index.js ...` from a clone. The package is not published
-to npm yet.
+## How I made it
 
-| Command | What it does |
-| --- | --- |
-| `verify <certificate> [--manifest <file>] [--check-coherence <doc>] [--allow-revoked]` | Verify a certificate (exit codes above) |
-| `keys pull --url <url>` | Fetch a key manifest over https into the per-user cache |
-| `keys list [--manifest <file> \| --url <url>]` | List every key in the cache, a file or a URL, with fingerprints, marking expired and revoked keys |
-| `diff <from> <to> [--verbose]` | Compare two certificates; exit 5 on structural drift |
-| `reproduce <certificate>` | Not available: always exits 2 |
+I decided what a signature has to cover, what the tool must refuse, and what it must tell the reader. I worked with AI
+coding agents (Claude Code and Codex). They wrote code and tests, reviewed the work and helped to draft these pages.
 
-Global options: `--json`; `--quiet`, which leaves out `verify`'s field lists
-but still prints its verdict, every qualification, where the keys came from
-and the fingerprint (for `keys` and `diff` it prints nothing on success, so
-only the exit code tells the result); and `--no-network`, which refuses
-`keys pull` and `keys list --url` (exit 9).
+I took this code out of Discepta's private repository, so that it runs independently of the service that issued the
+certificate. The history starts with that copy, and the commit log shows every change since.
 
-Every command reports a failure the same way. Without `--json` it prints
-"✗" and the message on stderr. With `--json` it prints one object on stdout:
-`{"error": "<message>", "details": <more, only when there is more>, "exitCode": <code>}`.
-A success never has an `error` member. A usage error is reported the same way,
-with exit 1: a missing argument or option value, an unknown option or command,
-or no command at all, whose details are the usage. `--help` and `--version`
-print to stdout and exit 0.
+**[Watch The Other Side (3:55)](https://discepta.com/)**, a film that follows an invented deal through Discepta. The
+signed delivery record in the film has a format of its own, which this tool doesn't read.
 
-## Examples
-
-`examples/make-examples.mjs` made everything in `examples/` from
-`examples/document.md`, with a throwaway key whose private half was never
-written down. It computes the hashes from the recipes in
-[docs/certificates.md](docs/certificates.md#recipes) without this package's
-code, so the examples check the recipes on one document.
-`npm run examples` makes a fresh set with a new key in a new temporary folder
-and prints the folder's path; it never overwrites the committed files. To
-replace them, run `node examples/make-examples.mjs examples`.
-
-| Certificate, document or manifest | What changed | `verify` result |
-| --- | --- | --- |
-| `certificate.json`, with `--manifest keys.json` | nothing | exit 0 |
-| `tampered/findings.json` | a finding's title | exit 3, findingsDataHash mismatch |
-| `tampered/claim-level.json` | claim level raised to `pipeline_reproducible` | exit 3, root hash mismatch |
-| `tampered/ledger.json` | a rejected ledger row marked accepted | exit 3, candidateLedgerHash mismatch |
-| `tampered/re-signed.json` | hashes recomputed and re-signed with another key | exit 3, signature verification failed |
-| `tampered/no-signature.json` | the signature removed | exit 2 |
-| `tampered/filename.json` | the filename, which the signature does not cover | exit 0, listed as not covered |
-| `tampered/document.md`, with `--check-coherence` | "double" changed to "triple" | exit 3, documentHash mismatch |
-| `tampered/keys-revoked.json`, as the manifest | the key revoked after the certificate was issued | exit 4; exit 0 with `--allow-revoked`, reported as revoked |
-
-## Development
-
-```sh
-npm ci
-npm run typecheck
-npm test
-npm run build
-```
-
-`npm test` builds `dist/` first, then runs every test, including tests that
-run the built command exactly as this README shows.
-
-The command needs Node.js 22 or later: package.json's `engines` field says
-`"node": ">=22"`. Running the tests needs a version that the test runner,
-vitest, supports. Its `engines` field, recorded in package-lock.json, says
-`^22.12.0 || ^24.0.0 || >=26.0.0`: Node.js 22.12 or a later 22 release, any
-24 release, or 26 and later, so not 23 or 25. CI runs on Node.js 22 and 24.
-
-## How this was made
-
-Built with AI coding agents under my rules, reviewed by a second model.
-
-The verifier runs independently of the service that issued the certificate.
-The ten-case demo exercises the built command with a local manifest and disposable
-example keys. See the [coverage table](docs/certificates.md#what-the-signature-covers).
-
-History starts at extraction: the code was copied from a private monorepo at
-commit 5e295dc4 and changed from there, as the commit log shows.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+MIT license, see [LICENSE](LICENSE).

@@ -1,7 +1,7 @@
 {
   "name": "discepta-verifier",
   "version": "0.1.0",
-  "description": "Offline verifier for Discepta analysis certificates (analysis.cert v1-v3): checks Ed25519 signatures and recomputes the signed hashes",
+  "description": "Check offline that a signed AI review hasn't been changed. Reads Discepta analysis certificates (analysis.cert v1-v3).",
   "license": "MIT",
   "author": "Amin Amooie",
   "type": "module",

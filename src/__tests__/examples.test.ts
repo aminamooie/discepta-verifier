@@ -1,6 +1,6 @@
 /**
  * The examples in examples/: the committed certificate, key manifest and tampered copies give
- * the exit codes the README documents; a fresh run of make-examples.mjs gives the same; the
+ * the exit codes that examples/README.md documents; a fresh run of make-examples.mjs gives the same; the
  * committed certificate is what the generator makes from document.md (only the signature,
  * which depends on the throwaway key, differs); `npm run examples` writes to a new temporary
  * folder, never over the committed files; and no file holds the key's private half.

@@ -1,8 +1,8 @@
 /**
- * What the README and docs/certificates.md say, checked against the code wherever the code
- * can answer: the canonical-JSON example, the escaped character categories, which v3 root
- * values are optional, the timestamp forms, the claim levels, the nesting limit and the
- * cache's source record.
+ * What the pages for readers say (README.md, docs/using-the-tool.md, docs/certificates.md,
+ * examples/README.md and starter/README.md), checked against the code wherever the code can answer: the
+ * canonical-JSON example, the escaped character categories, which v3 root values are optional,
+ * the timestamp forms, the claim levels, the nesting limit and the cache's source record.
  * Where the point is wording (an over-claim removed, a term defined, a limit stated), the
  * test pins the wording.
  */
@@ -25,7 +25,10 @@ import { parseTimestamp } from '../lib/time.js';
 
 const read =(path: string) => readFileSync(join(ROOT, path), 'utf-8');
 const README = read('README.md');
+const GUIDE = read('docs/using-the-tool.md');
 const DOCS = read('docs/certificates.md');
+const EXAMPLES = read('examples/README.md');
+const PAGES = [README, GUIDE, DOCS, EXAMPLES, read('starter/README.md')];
 /** Text with every run of whitespace made one space, so line breaks do not matter. */
 const flat = (text: string) => text.replace(/\s+/g, ' ');
 
@@ -52,10 +55,10 @@ describe('canonical JSON (recipes)', () => {
     );
     expect(flat(DOCS)).not.toContain('This difference is known and not yet resolved.');
     expect(flat(DOCS)).not.toContain('kept like any other key');
-    expect(flat(section(README, '## Limits'))).not.toContain('Integer-like keys');
+    for (const text of PAGES) expect(flat(text)).not.toContain('Integer-like keys');
   });
 
-  it('states the __proto__ refusal and why, in the docs and in the exit-code table', () => {
+  it('states the __proto__ refusal and why', () => {
     expect(flat(DOCS)).toContain(
       'A key named `__proto__` in the hashed data (anywhere in `findingsCore`, and in v3 anywhere in ' +
         '`candidateLedger`) makes `verify` and `diff` refuse the certificate (exit 2). Rebuilding an object with that key ' +
@@ -63,20 +66,44 @@ describe('canonical JSON (recipes)', () => {
         'be covered by the signature.'
     );
     expect(flat(DOCS)).toContain('and that no key in the hashed data is named `__proto__`');
-    const exit2 = README.split('\n').find((line) => line.startsWith('| 2 |')) ?? '';
-    expect(exit2).toContain("a key named `__proto__` in the hashed data, which the issuer's hash skips");
+  });
+});
+
+describe('the exit-code table', () => {
+  const row = (code: number) => GUIDE.split('\n').find((line) => line.startsWith(`| ${code} |`)) ?? '';
+
+  it('points for exit 2 to the two steps that name every reason', () => {
+    expect(row(2)).toContain('([everything that counts](certificates.md#artifact-integrity-verify), in steps 1 and 2)');
+    const steps = flat(section(DOCS, '## Artifact integrity: `verify`'));
+    const [one, two] = [steps.slice(steps.indexOf('1. Read'), steps.indexOf('2. Check')), steps.slice(steps.indexOf('2. Check'), steps.indexOf('3. Rebuild'))];
+    expect(one).toContain('Read the file as strict JSON (exit 2). The file must be UTF-8');
+    expect(one).toContain('A member name given twice in one object');
+    expect(one).toContain('a number too large to represent');
+    expect(one).toContain(`an array or object nested deeper than ${MAX_JSON_DEPTH} levels`);
+    expect(two).toContain('Check the structure (exit 2): required fields, hash formats');
+    expect(two).toContain('that no two ledger rows share a `step_id` and `ordinal_in_step`');
+    expect(two).toContain('the type of every value the root hash binds (see [Root values](#root-values))');
+    expect(two).toContain('no key in the hashed data is named `__proto__`');
+  });
+
+  it('points for exit 7 to the keys that are refused', () => {
+    expect(row(7)).toContain('it lists a key twice or holds a weak key ([which keys are refused](certificates.md#what-a-pass-proves))');
   });
 });
 
 describe('printing untrusted text', () => {
-  it('the README and the docs name exactly the categories the code escapes', () => {
+  it('the docs name exactly the categories the code escapes, and the guide links to them', () => {
     expect([...ESCAPED_CATEGORIES]).toEqual(['Cc', 'Cf', 'Zl', 'Zp']);
-    expect(flat(README)).toContain(
-      'Unicode categories Cc (controls), Cf (format characters), Zl (line separator) and Zp (paragraph separator)'
-    );
     expect(flat(DOCS)).toContain(
       'Unicode general categories Cc (control), Cf (format), Zl (line separator) and Zp (paragraph separator)'
     );
+    expect(flat(GUIDE)).toContain('([Which characters are escaped](certificates.md#printing-untrusted-text))');
+  });
+
+  it('claims only that control codes are stopped: ordinary words in a certificate can still mislead', () => {
+    expect(flat(GUIDE)).toContain('a long value can wrap onto the next line and look like a line of the answer');
+    expect(flat(DOCS)).toContain('a long value can still wrap onto the next line and look like a line of the answer');
+    for (const text of [GUIDE, DOCS]) expect(flat(text)).not.toMatch(/cannot recolour|or hide what/);
   });
 
   it('every character the docs give as an example is in one of those categories', () => {
@@ -111,8 +138,6 @@ describe('reading files', () => {
         'Nothing is read as U+FFFD'
     );
     expect(flat(DOCS)).toContain('is decoded as the issuer decodes it, which does replace such bytes');
-    expect(flat(section(README, '## Exit codes'))).toContain('for example bytes that are not UTF-8,');
-    expect(flat(section(README, '## Exit codes'))).toContain('including bytes that are not UTF-8,');
   });
 
   it('states the nesting limit the code applies, with the issuer depth it was set against and both exit codes', () => {
@@ -129,24 +154,20 @@ describe('reading files', () => {
       'The key manifest format nests 3 levels: the manifest, `keys`, a key (`src/lib/manifest.ts` in this ' +
         'repository). The limit is more than 12 times 5. A key manifest nested too deep fails the same way, with exit 7.'
     );
-    const exit2 = README.split('\n').find((line) => line.startsWith('| 2 |')) ?? '';
-    const exit7 = README.split('\n').find((line) => line.startsWith('| 7 |')) ?? '';
-    expect(exit2).toContain(`a number out of range, an array or object nested deeper than ${MAX_JSON_DEPTH} levels,`);
-    expect(exit7).toContain(`including bytes that are not UTF-8, an array or object nested deeper than ${MAX_JSON_DEPTH} levels,`);
   });
 });
 
 describe('the trust anchor', () => {
   it('says the certificate names its key, never that any key in the manifest will do', () => {
-    for (const text of [README, DOCS]) expect(flat(text)).not.toContain('verifies if any key');
-    expect(flat(README)).toContain('the key manifest entry whose `keyId` the certificate names');
+    for (const text of PAGES) expect(flat(text)).not.toContain('verifies if any key');
+    expect(flat(GUIDE)).toContain('the key manifest entry whose `keyId` the certificate names');
     expect(flat(DOCS)).toContain('the manifest entry whose `keyId` matches');
     expect(flat(DOCS)).toContain('A manifest that lists one `keyId` twice, or one public key under two `keyId`s, is invalid (exit 7)');
   });
 
   it('says keys pull records its URL, in the file the code writes', () => {
     expect(flat(DOCS)).toContain(`Beside the cached manifest it writes \`${CACHE_SOURCE_FILE}\``);
-    expect(flat(README)).toContain('records the URL it fetched from');
+    expect(flat(GUIDE)).toContain('records the URL it fetched from');
   });
 
   it('says a URL is recorded and printed without its query or fragment, and one with credentials is refused', () => {
@@ -154,11 +175,12 @@ describe('the trust anchor', () => {
       'It fetches a URL as given but records and prints only its origin and path, never its query or fragment, ' +
         'and it refuses a URL with a username or password in it (exit 2).'
     );
-    expect(flat(README)).toContain(
+    expect(flat(GUIDE)).toContain(
       'A URL is fetched as given, but recorded and printed only as its origin and path, never its query or fragment'
     );
-    expect(flat(README)).toContain('A URL with a username or password in it is refused (exit 2)');
-    expect(flat(section(README, '## Exit codes'))).toContain('a `keys` URL with a username or password in it');
+    expect(flat(GUIDE)).toContain('So a token in the path would be written down.');
+    expect(flat(GUIDE)).toContain('A URL with a username or password in it is refused (exit 2)');
+    expect(flat(section(GUIDE, '## Exit codes'))).toContain('a `keys` URL with a username or password in it');
   });
 
   it('states the key policy beside what a pass proves: small order and non-canonical refused, mixed order not', () => {
@@ -171,8 +193,9 @@ describe('the trust anchor', () => {
     );
     expect(proves).toContain('`--manifest`, the per-user cache, `keys list` and `keys pull`');
     expect(proves).toContain('A key of mixed order, a point of large order plus a small-order part, is not checked');
-    expect(flat(README)).toContain('the identity point or another point of small order, or an encoding that is not canonical');
-    expect(flat(section(README, '## Exit codes'))).toContain('a public key of small order or not in canonical form');
+    expect(flat(GUIDE)).toContain(
+      'or a weak key, for which anybody could make a signature ([which keys are refused](certificates.md#what-a-pass-proves))'
+    );
   });
 
   it('.gitignore no longer says keys pull writes .cache/ in the repository', () => {
@@ -213,7 +236,7 @@ describe('terms', () => {
   it('say what Discepta is in the agreed words', () => {
     const words = 'an AI platform for adversarial diligence on high-stakes documents';
     expect(flat(terms())).toContain(words);
-    expect(flat(README)).toContain(`Discepta is ${words};`);
+    expect(flat(README)).toContain(`is my product, ${words}.`);
   });
 
   it('give the claim levels the code accepts', () => {
@@ -223,7 +246,7 @@ describe('terms', () => {
   });
 
   it('use no word the code no longer uses', () => {
-    for (const text of [README, DOCS]) {
+    for (const text of PAGES) {
       expect(text).not.toMatch(/narrative drift/i);
       expect(text).not.toContain('rederivation');
       expect(text).not.toContain('--show-expired');
@@ -327,27 +350,30 @@ describe('recipes', () => {
 
 describe('claims', () => {
   it('claim no more than the code does', () => {
-    expect(flat(README)).not.toContain('Is this the certificate the key holder signed, unaltered');
-    for (const text of [README, DOCS]) {
+    for (const text of PAGES) {
+      expect(flat(text)).not.toContain('Is this the certificate the key holder signed, unaltered');
+      expect(flat(text)).not.toContain('Every run prints');
+      expect(flat(text)).not.toContain('once the package is installed');
+      expect(flat(text)).not.toContain('also check that the recipes are complete');
+      expect(flat(text)).not.toContain('recomputes every signed hash');
+    }
+    for (const text of [GUIDE, DOCS]) {
       expect(flat(text)).toContain('Are the signed parts of this certificate unaltered since the key holder signed them');
       expect(flat(text)).toContain('Every run that finds the signing key in the manifest prints');
     }
-    expect(flat(README)).not.toContain('Every run prints');
-    expect(flat(README)).not.toContain('once the package is installed');
-    expect(flat(README)).toContain('The package is not published to npm yet.');
-    expect(flat(README)).not.toContain('also check that the recipes are complete');
-    expect(flat(README)).toContain('so the examples check the recipes on one document');
-    expect(flat(README)).not.toContain('recomputes every signed hash');
-    expect(flat(README)).toContain('`npm run examples` makes a fresh set with a new key in a new temporary folder');
+    expect(flat(README)).toContain("**It isn't on npm yet.** You run it from a clone.");
+    expect(flat(GUIDE)).toContain('The package is not published to npm yet.');
+    expect(flat(EXAMPLES)).toContain('so the examples check the recipes on one document');
+    expect(flat(EXAMPLES)).toContain('`npm run examples` makes a fresh set with a new key in a new temporary folder');
   });
 
   it('say what the checks cannot tell', () => {
     const caveat =
       'cannot tell a genuine old certificate from one signed after the revocation with a stolen key and a backdated `issuedAt`';
-    expect(flat(README)).toContain(caveat);
+    expect(flat(GUIDE)).toContain(caveat);
     expect(flat(DOCS)).toContain(caveat);
 
-    const limits = flat(section(README, '## Limits'));
+    const limits = flat(section(GUIDE, '## Limits in detail'));
     for (const name of [
       'hashes.candidateLedgerFileHash',
       'hashes.candidateLedgerByteSize',
@@ -366,6 +392,8 @@ describe('claims', () => {
     expect(flat(DOCS)).toContain('No field is left out, however many there are.');
     expect(flat(DOCS)).not.toContain('Nothing is left out');
     expect(flat(DOCS)).toContain('gives the number of fields first');
+    expect(flat(DOCS)).toContain('says how many fields the signature does not cover: "4 fields are not signed and could have been changed"');
+    expect(flat(GUIDE)).toContain('It still prints the verdict with the number of unsigned fields');
     expect(flat(DOCS)).toContain('"Verified: review-record coherence against" and its full path');
     expect(flat(DOCS)).toContain(
       'It still prints the first line, every `!` line, the coherence line, where the keys came from and the fingerprint.'
@@ -385,14 +413,14 @@ describe('claims', () => {
   });
 
   it('give the one JSON failure shape every command uses', () => {
-    expect(flat(README)).toContain(
+    expect(flat(GUIDE)).toContain(
       'With `--json` it prints one object on stdout: `{"error": "<message>", "details": <more, only when there is more>, "exitCode": <code>}`.'
     );
     expect(flat(DOCS)).toContain('A failure, from `verify` or any other command, is one object of another shape:');
   });
 
   it('say a usage error is reported like any other failure, with exit 1, and --help and --version exit 0', () => {
-    expect(flat(README)).toContain(
+    expect(flat(GUIDE)).toContain(
       'A usage error is reported the same way, with exit 1: a missing argument or option value, an unknown option or command, or no command at all, whose details are the usage. `--help` and `--version` print to stdout and exit 0.'
     );
   });
@@ -409,7 +437,6 @@ describe('claims', () => {
     expect(recipes).toContain('- v1: `schemaVersion`, `coreHash`, `engineVersion`, `promptSetVersion`, `coreSchemaVersion`, all required.');
     expect(recipes).toContain('- v2: the v1 values, then `sourceAnalysisId`, `sourceCoreHash`, all required.');
     expect(recipes).toContain('A required value must be none of the three (exit 2).');
-    expect(flat(README)).toContain('a required value that is missing, `null` or `""`');
   });
 
   it('say no value can make the output fail: which values must have the issuer type, and how the rest print', () => {

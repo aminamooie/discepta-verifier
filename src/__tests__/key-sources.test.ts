@@ -280,7 +280,7 @@ describe('built CLI: where keys come from', () => {
     const cacheHome = tempDir('list-cache');
     const env = { XDG_CACHE_HOME: cacheHome };
 
-    // Nothing cached: exit 9, as the README's table says for "no key manifest".
+    // Nothing cached: exit 9, as the guide's table says for "no key manifest".
     const empty = runCli(['keys', 'list'], { env });
     expect(empty.status).toBe(9);
     expect(empty.stderr).toContain('keys pull --url');

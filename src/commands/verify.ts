@@ -548,7 +548,11 @@ export async function verifyCommand(
     } else if (!isV3) {
       lines.push(chalk.yellow(`! Signature and hashes check out, but ${clean(legacyGap)}`));
     } else {
-      lines.push(chalk.green('✓ Certificate verification successful'));
+      // The signature never speaks for every field, and with --quiet nobody sees the list of the
+      // others, so the first line already says how many there are.
+      const open = coverage.notCovered.length;
+      const rest = open === 0 ? '' : `. ${plural(open, 'field is', 'fields are')} not signed and could have been changed`;
+      lines.push(chalk.green('✓ Certificate verification successful') + chalk.yellow(rest));
     }
     for (const warning of warnings) lines.push(chalk.yellow(`  ! ${clean(warning)}`));
     // A revoked key accepted by --allow-revoked never gets an unqualified "Verified:" label.

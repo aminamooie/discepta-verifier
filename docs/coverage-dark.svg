@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 0 960 330" role="img" aria-labelledby="title desc">
+<title id="title">Two edits to the same signed review. The signature notices one.</title>
+<desc id="desc">Two edits to the same signed review. The signature notices one. I reworded a finding, from &quot;Revenue doubles within six months&quot; to &quot;Revenue grows modestly&quot;. Noticed: the certificate is rejected. The findings are signed. I changed the document's name, from &quot;document.md&quot; to &quot;board-approved-plan.md&quot;. Not noticed: it still passes. The tool lists the name as not signed. A valid signature says nothing about the parts that were never signed.</desc>
+<style>text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}</style>
+<rect x="0.5" y="0.5" width="959" height="329" rx="16" fill="#191919" stroke="#ffffff" stroke-opacity="0.1"/>
+<text x="32" y="44" font-size="22" font-weight="600" fill="#efefef">Two edits to the same signed review. The signature notices one.</text>
+<rect x="32" y="72" width="436" height="196" rx="12" fill="none" stroke="#ffffff" stroke-opacity="0.2"/>
+<text x="50" y="104" font-size="16" font-weight="600" fill="#efefef">I reworded a finding</text>
+<text x="50" y="136" font-size="14" fill="#9c9c9c">Was</text>
+<text x="96" y="136" font-size="15" fill="#efefef">Revenue doubles within six months</text>
+<text x="50" y="162" font-size="14" fill="#9c9c9c">Now</text>
+<text x="96" y="162" font-size="15" font-weight="600" fill="#efefef">Revenue grows modestly</text>
+<path d="M50 182H450" stroke="#303030"/>
+<g transform="translate(59 208)"><circle r="9" fill="#0aac23"/><path d="M-4 0.3L-1.2 3.2L4.2 -3" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="78" y="213" font-size="15" font-weight="600" fill="#efefef">Noticed: the certificate is rejected</text>
+<text x="78" y="240" font-size="14" fill="#9c9c9c">The findings are signed.</text>
+<rect x="492" y="72" width="436" height="196" rx="12" fill="none" stroke="#ffffff" stroke-opacity="0.2"/>
+<text x="510" y="104" font-size="16" font-weight="600" fill="#efefef">I changed the document's name</text>
+<text x="510" y="136" font-size="14" fill="#9c9c9c">Was</text>
+<text x="556" y="136" font-size="15" fill="#efefef">document.md</text>
+<text x="510" y="162" font-size="14" fill="#9c9c9c">Now</text>
+<text x="556" y="162" font-size="15" font-weight="600" fill="#efefef">board-approved-plan.md</text>
+<path d="M510 182H910" stroke="#303030"/>
+<g transform="translate(519 208)"><circle r="9" fill="#dc3c3d"/><path d="M-3.2 -3.2L3.2 3.2M3.2 -3.2L-3.2 3.2" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="538" y="213" font-size="15" font-weight="600" fill="#efefef">Not noticed: it still passes</text>
+<text x="538" y="240" font-size="14" fill="#9c9c9c">The tool lists the name as not signed.</text>
+<text x="32" y="306" font-size="16" font-weight="600" fill="#efefef">A valid signature says nothing about the parts that were never signed.</text>
+</svg>

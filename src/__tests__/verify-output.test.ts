@@ -66,6 +66,27 @@ describe('built CLI: verify output', () => {
     expect(stdout).not.toContain('more (see --json)');
   });
 
+  it('says in the first line of a pass how many fields are not signed, also with --quiet', () => {
+    const firstLine = (cert: unknown, ...options: string[]) => {
+      const { status, stdout } = runCli(['verify', writeJson(dir, 'first-line.json', cert), '--manifest', manifestPath, ...options]);
+      expect(status).toBe(0);
+      return stdout.split('\n')[0];
+    };
+    const signed = seal(v3Cert(), key) as unknown as Record<string, unknown> & { document: Record<string, unknown> };
+    const three = '✓ Certificate verification successful. 3 fields are not signed and could have been changed';
+    expect(firstLine(signed)).toBe(three);
+    expect(firstLine(signed, '--quiet')).toBe(three);
+    expect(firstLine({ ...signed, approvedBy: 'the board' }, '--quiet')).toBe(three.replace('3 fields', '4 fields'));
+
+    // A file from which the unsigned fields were taken out still passes. The line follows the file.
+    const { documentId, filename, ingestedAt, ...document } = signed.document;
+    expect([documentId, filename, ingestedAt]).not.toContain(undefined);
+    expect(firstLine({ ...signed, document: { ...document, filename } })).toBe(
+      '✓ Certificate verification successful. 1 field is not signed and could have been changed'
+    );
+    expect(firstLine({ ...signed, document })).toBe('✓ Certificate verification successful');
+  });
+
   it('shortens a value past 200 characters, giving its length, and --json gives it whole', () => {
     const long = 'x'.repeat(300);
     const certPath = writeJson(dir, 'long-value.json', { ...seal(v3Cert(), key), note: long });
@@ -206,7 +227,7 @@ describe('built CLI: verify output', () => {
       const { status, stdout } = runCli(['verify', certPath, '--manifest', manifestPath, '--quiet']);
       expect(status).toBe(0);
       expect(stdout.trimEnd().split('\n')).toEqual([
-        '✓ Certificate verification successful',
+        '✓ Certificate verification successful. 3 fields are not signed and could have been changed',
         `  Keys from:   ${manifestPath} (--manifest)`,
         expect.stringMatching(/^ {2}Fingerprint: sha256:[0-9a-f]{64}$/),
       ]);
